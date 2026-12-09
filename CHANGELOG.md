@@ -4,6 +4,16 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [1.14.9] - 2026-12-09
+
+### English
+
+- Use a blue Codex Token activity heatmap in dark mode; the light-mode palette is unchanged.
+
+### 中文
+
+- Codex Token 活动图在暗色模式下改用蓝色；亮色模式配色保持不变。
+
 ## [1.14.8] - 2026-12-09
 
 ### English

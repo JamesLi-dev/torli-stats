@@ -11,6 +11,7 @@ struct CodexUsageView: View {
     let onDisplayCountChange: (Int) -> Void
     let onOpenSettings: (SettingsCategory) -> Void
     @State private var showsAllAccounts = false
+    @Environment(\.colorScheme) private var colorScheme
 
     init(
         store: CodexAccountsUsageStore,
@@ -54,7 +55,8 @@ struct CodexUsageView: View {
 
             if showsTokenActivity {
                 VStack(alignment: .leading, spacing: 0) {
-                    ActivityHeatmap(title: StatsL10n.text("activity.tokens"), records: activityService.records, compact: true, range: .sixMonths) {
+                    ActivityHeatmap(title: StatsL10n.text("activity.tokens"), records: activityService.records,
+                                    color: colorScheme == .dark ? .blue : nil, compact: true, range: .sixMonths) {
                         StatsL10n.format("activity.token_value", StatisticsFormatting.tokenCount($0))
                     }
                     .help(StatsL10n.text("codex.settings.token_activity_help"))
