@@ -4,6 +4,16 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [1.14.8] - 2026-12-09
+
+### English
+
+- Maintenance release aligned with Pro 1.14.8; Community functionality is unchanged.
+
+### 中文
+
+- 配合 Pro 1.14.8 同步补丁版本；基础版功能保持不变。
+
 ## [1.14.7] - 2026-11-23
 
 ### English
