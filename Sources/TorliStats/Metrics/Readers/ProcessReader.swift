@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum ProcessReader {
@@ -5,7 +6,7 @@ enum ProcessReader {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-axo", "pid=,pcpu=,rss=,comm="]
+        process.arguments = ["-axo", "pid=,pcpu=,comm="]
         // `ps` serializes non-ASCII command paths as `M-…` escapes when its
         // inherited locale is C. Force UTF-8 only for this child process so
         // application names such as 同花顺 remain readable in the Dashboard.
@@ -22,42 +23,59 @@ enum ProcessReader {
 
             let rows: [ProcessRow] = output.split(separator: "\n").compactMap { (line: Substring) -> ProcessRow? in
                 let fields = line.split(
-                    maxSplits: 3,
+                    maxSplits: 2,
                     omittingEmptySubsequences: true,
                     whereSeparator: { character in character == " " || character == "\t" }
                 )
-                guard fields.count == 4 else { return nil }
+                guard fields.count == 3 else { return nil }
                 guard let pid = Int32(fields[0]),
                       let cpu = Double(fields[1]),
-                      let rss = Double(fields[2]) else { return nil }
-                let path = String(fields[3])
+                      sort != .cpu || cpu > 0 else { return nil }
+                let path = String(fields[2])
                 let name = URL(fileURLWithPath: path).lastPathComponent
-                return ProcessRow(id: pid, name: name, cpu: cpu, memory: rss * 1024)
+                return ProcessRow(id: pid, name: name, cpu: cpu, memory: physicalFootprint(pid: pid))
             }
-            // Idle processes are only noise for CPU sorting; memory-heavy idle
-            // processes must remain visible for memory/combined sorting.
-            .filter { sort != .cpu || $0.cpu > 0 }
-
-            let sorted: [ProcessRow]
-            switch sort {
-            case .cpu:
-                sorted = rows.sorted { $0.cpu > $1.cpu }
-            case .memory:
-                sorted = rows.sorted { $0.memory > $1.memory }
-            case .combined:
-                let maximumCPU = max(rows.map(\.cpu).max() ?? 0, 0.01)
-                let maximumMemory = max(rows.map(\.memory).max() ?? 0, 1)
-                sorted = rows.sorted {
-                    ($0.cpu / maximumCPU + $0.memory / maximumMemory)
-                        > ($1.cpu / maximumCPU + $1.memory / maximumMemory)
-                }
-            }
-
-            return sorted
-                .prefix(limit)
-                .map { $0 }
+            return Array(sortedProcesses(rows, sort: sort).prefix(limit))
         } catch {
             return []
         }
+    }
+
+    static func sortedProcesses(_ rows: [ProcessRow], sort: ProcessSortOption) -> [ProcessRow] {
+        switch sort {
+        case .cpu:
+            return rows.sorted { $0.cpu > $1.cpu }
+        case .memory:
+            return rows.sorted {
+                switch ($0.memory, $1.memory) {
+                case let (left?, right?): return left > right
+                case (_?, nil): return true
+                default: return false
+                }
+            }
+        case .combined:
+            let maximumCPU = max(rows.lazy.filter { $0.memory != nil }.map(\.cpu).max() ?? 0, 0.01)
+            let maximumMemory = max(rows.compactMap(\.memory).max() ?? 0, 1)
+            return rows.sorted {
+                switch ($0.memory, $1.memory) {
+                case let (left?, right?):
+                    return ($0.cpu / maximumCPU + left / maximumMemory)
+                        > ($1.cpu / maximumCPU + right / maximumMemory)
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return $0.cpu > $1.cpu
+                }
+            }
+        }
+    }
+
+    static func physicalFootprint(pid: Int32) -> Double? {
+        var info = rusage_info_v0()
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(pid, RUSAGE_INFO_V0, $0)
+            }
+        }
+        return result == 0 ? Double(info.ri_phys_footprint) : nil
     }
 }

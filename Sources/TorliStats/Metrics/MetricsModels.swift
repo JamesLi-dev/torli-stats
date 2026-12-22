@@ -4,7 +4,7 @@ struct ProcessRow: Identifiable {
     let id: Int32
     let name: String
     let cpu: Double
-    let memory: Double
+    let memory: Double?
 }
 
 struct NetworkApplicationRow: Identifiable, Equatable {

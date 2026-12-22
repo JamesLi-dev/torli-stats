@@ -4,6 +4,18 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [1.14.10] - 2026-12-22
+
+### English
+
+- Show process physical footprint instead of resident memory; unavailable values appear as a dash.
+- Reduce peak memory when indexing multiple Codex activity files.
+
+### 中文
+
+- 进程内存改为显示物理内存占用，无法读取时显示短横线。
+- 降低索引多个 Codex 活动文件时的峰值内存。
+
 ## [1.14.9] - 2026-12-09
 
 ### English

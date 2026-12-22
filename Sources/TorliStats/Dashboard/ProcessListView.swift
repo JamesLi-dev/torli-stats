@@ -84,8 +84,8 @@ struct ProcessListView: View {
                                 .frame(width: 62, alignment: .trailing)
                         }
                         if showsMemory {
-                            Text(formatMemory(process.memory))
-                                .foregroundStyle(memoryColor(process.memory))
+                            Text(Self.formatMemory(process.memory))
+                                .foregroundStyle(process.memory.map(memoryColor) ?? .secondary)
                                 .contentTransition(.numericText())
                                 .animation(.easeOut(duration: 0.18), value: process.memory)
                                 .frame(width: 76, alignment: .trailing)
@@ -107,7 +107,8 @@ struct ProcessListView: View {
         .dashboardCardSurface()
     }
 
-    private func formatMemory(_ bytes: Double) -> String {
+    static func formatMemory(_ memory: Double?) -> String {
+        guard let bytes = memory else { return "—" }
         if bytes >= 1_000_000_000 { return String(format: "%.1f GB", bytes / 1_000_000_000) }
         return String(format: "%.0f MB", bytes / 1_000_000)
     }

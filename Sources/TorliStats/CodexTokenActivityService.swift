@@ -151,50 +151,52 @@ public final class CodexTokenActivityService: ObservableObject {
         }
         guard let index else { throw CocoaError(.fileReadUnknown) }
         var seen = Set<String>()
-        var updates: [String: ScopedFile] = [:]
+        var changed = false
         var failed = false
         var foundDirectory = false
-        for home in paths {
-            let homeScope = Self.digest(home.path)
-            for directory in ["sessions", "archived_sessions"] {
-                let root = home.appendingPathComponent(directory)
-                guard FileManager.default.fileExists(atPath: root.path) else { continue }
-                foundDirectory = true
-                guard let files = FileManager.default.enumerator(at: root,
-                    includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .creationDateKey],
-                    options: [.skipsHiddenFiles], errorHandler: { _, _ in failed = true; return true }) else {
-                    failed = true
-                    continue
-                }
-                for case let file as URL in files where file.pathExtension == "jsonl" || file.lastPathComponent.hasSuffix(".jsonl.zst") {
-                    let fileKey = Self.digest(file.path)
-                    seen.insert(fileKey)
-                    do {
-                        let attributes = try file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .creationDateKey])
-                        let cached = cache[fileKey]?.file
-                        if cached?.modified != attributes.contentModificationDate || cached?.size != attributes.fileSize || cached?.created != attributes.creationDate {
-                            // Metadata contains no old events: only the newly appended tail is retained in memory.
-                            updates[fileKey] = ScopedFile(homeScope: homeScope, file: try Self.readIncrement(file, cached: cached))
+        try index.transaction {
+            for home in paths {
+                let homeScope = Self.digest(home.path)
+                for directory in ["sessions", "archived_sessions"] {
+                    let root = home.appendingPathComponent(directory)
+                    guard FileManager.default.fileExists(atPath: root.path) else { continue }
+                    foundDirectory = true
+                    guard let files = FileManager.default.enumerator(at: root,
+                        includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .creationDateKey],
+                        options: [.skipsHiddenFiles], errorHandler: { _, _ in failed = true; return true }) else {
+                        failed = true
+                        continue
+                    }
+                    for case let file as URL in files where file.pathExtension == "jsonl" || file.lastPathComponent.hasSuffix(".jsonl.zst") {
+                        let fileKey = Self.digest(file.path)
+                        seen.insert(fileKey)
+                        let previous = cache[fileKey]?.file
+                        let value: ScopedFile
+                        do {
+                            let attributes = try file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .creationDateKey])
+                            guard previous?.modified != attributes.contentModificationDate || previous?.size != attributes.fileSize || previous?.created != attributes.creationDate else { continue }
+                            value = ScopedFile(homeScope: homeScope, file: try Self.readIncrement(file, cached: previous))
+                        } catch {
+                            failed = true
+                            continue
                         }
-                    } catch { failed = true }
+                        // Compressed files use offset 0 and always replace their previous event set.
+                        let append = value.file.offset > 0 && (previous.map {
+                            $0.created == value.file.created && value.file.size > $0.size
+                        } ?? false)
+                        try index.update(key: fileKey, value: value, replacingEvents: !append)
+                        changed = true
+                    }
                 }
+            }
+            if !foundDirectory && !cache.isEmpty { failed = true }
+            let removed = failed ? Set<String>() : Set(cache.keys).subtracting(seen)
+            if !removed.isEmpty {
+                try index.remove(keys: removed)
+                changed = true
             }
         }
-        if !foundDirectory && !cache.isEmpty { failed = true }
-        let removed = failed ? Set<String>() : Set(cache.keys).subtracting(seen)
-        let changed = !updates.isEmpty || !removed.isEmpty
         if changed {
-            try index.transaction {
-                for (key, value) in updates {
-                    let previous = cache[key]?.file
-                    // Compressed files use offset 0 and always replace their previous event set.
-                    let append = value.file.offset > 0 && (previous.map {
-                        $0.created == value.file.created && value.file.size > $0.size
-                    } ?? false)
-                    try index.update(key: key, value: value, replacingEvents: !append)
-                }
-                try index.remove(keys: removed)
-            }
             cache = try index.metadata()
             indexedRecords = try index.records()
         }
