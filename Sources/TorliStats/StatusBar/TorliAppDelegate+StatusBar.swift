@@ -185,11 +185,11 @@ extension TorliAppDelegate {
         if includesRunner { installRunnerFrame(statusLogoImage, in: button) }
 
         var tooltipLines: [String] = []
-        if settings.showCPUTemperatureStatusItem || settings.showGPUTemperatureStatusItem {
+        if settings.showCPUTemperatureStatusItem || settings.showGPUTemperatureStatusItem || settings.showFanStatusItem {
             if let reason = settings.sensorHelperRepairReason {
                 tooltipLines.append(reason.message)
             } else if !settings.sensorHelperEnabled && !settings.sensorHelperChecking {
-                tooltipLines.append(StatsL10n.text("sensor.temperature.helper_required"))
+                tooltipLines.append(StatsL10n.text(settings.showFanStatusItem ? "status_bar.fan_help" : "sensor.temperature.helper_required"))
             }
         }
         if settings.showTypingStatusItem,
@@ -288,34 +288,15 @@ extension TorliAppDelegate {
     ) -> StatusBarGroupContent {
         switch group {
         case .system:
-            switch settings.systemStatusBarStyle {
-            case .compact:
-                return StatusBarGroupContent(
-                    firstLine: settings.showCPU
-                        ? resourceUsageText(label: "CPU", value: line.cpu, usage: store.cpu, width: 5, attributes: attributes)
-                        : nil,
-                    secondLine: settings.showMemory
-                        ? resourceUsageText(label: "MEM", value: line.memory, usage: store.memory, width: 5, attributes: attributes)
-                        : nil
-                )
-            case .stacked:
-                let metrics = [
-                    settings.showCPU ? (label: "CPU", value: line.cpu, usage: store.cpu) : nil,
-                    settings.showMemory ? (label: "MEM", value: line.memory, usage: store.memory) : nil
-                ].compactMap { $0 }
-                let labels = metrics.map { statusBarText($0.label, attributes: attributes) }
-                let values = metrics.map {
-                    statusBarText(
-                        $0.value,
-                        attributes: statusBarUsageAttributes(usage: $0.usage, base: attributes)
-                    )
-                }
-                let widths = zip(labels, values).map { max($0.string.count, $1.string.count) }
-                return StatusBarGroupContent(
-                    firstLine: labels.isEmpty ? nil : joinStatusBarColumns(labels, widths: widths, attributes: attributes, separator: "  "),
-                    secondLine: values.isEmpty ? nil : joinStatusBarColumns(values, widths: widths, attributes: attributes, separator: "  ")
-                )
+            var metrics: [SystemStatusMetric] = []
+            if settings.showCPU { metrics.append(.init(label: "CPU", value: line.cpu, usage: store.cpu)) }
+            if settings.showMemory { metrics.append(.init(label: "MEM", value: line.memory, usage: store.memory)) }
+            if settings.showGPUStatusItem { metrics.append(.percent("GPU", store.gpu)) }
+            if settings.showDiskStatusItem { metrics.append(.percent("DSK", store.disk?.usage)) }
+            if settings.showFanStatusItem {
+                metrics.append(.fan(rpm: settings.sensorHelperEnabled ? store.fanRPM : nil, maximum: store.fanMaxRPM))
             }
+            return systemGroup(metrics, attributes: attributes)
 
         case .network:
             let upload = formattedNetworkRate(line.upload)
@@ -420,21 +401,37 @@ extension TorliAppDelegate {
         }
     }
 
-    private func resourceUsageText(
-        label: String,
-        value: String,
-        usage: Double,
-        width: Int,
-        attributes: [NSAttributedString.Key: Any]
-    ) -> NSAttributedString {
-        let result = NSMutableAttributedString(string: label, attributes: attributes)
-        result.append(
-            NSAttributedString(
-                string: rightAligned(value, width: width),
-                attributes: statusBarUsageAttributes(usage: usage, base: attributes)
+    private func systemGroup(_ metrics: [SystemStatusMetric], attributes: [NSAttributedString.Key: Any]) -> StatusBarGroupContent {
+        func value(_ metric: SystemStatusMetric, width: Int) -> NSAttributedString {
+            let style = metric.usage.map { statusBarUsageAttributes(usage: $0, base: attributes) } ?? attributes
+            return statusBarText(rightAligned(metric.value, width: width), attributes: style)
+        }
+        guard !metrics.isEmpty else { return StatusBarGroupContent(firstLine: nil, secondLine: nil) }
+        switch settings.systemStatusBarStyle {
+        case .compact:
+            let cells = metrics.map { metric in
+                let text = NSMutableAttributedString(string: metric.label, attributes: attributes)
+                text.append(value(metric, width: 5))
+                return text
+            }
+            // Preserve the existing bottom row for a standalone MEM indicator.
+            if metrics.count == 1, metrics[0].label == "MEM" {
+                return StatusBarGroupContent(firstLine: nil, secondLine: cells[0])
+            }
+            func row(_ start: Int) -> NSAttributedString? {
+                let segments = stride(from: start, to: cells.count, by: 2).map { cells[$0] }
+                return segments.isEmpty ? nil : joinStatusBarColumns(segments, widths: [], attributes: attributes)
+            }
+            return StatusBarGroupContent(firstLine: row(0), secondLine: row(1))
+        case .stacked:
+            let labels = metrics.map { statusBarText($0.label, attributes: attributes) }
+            let values = metrics.map { value($0, width: 0) }
+            let widths = metrics.map { max($0.label.count, $0.value.count) }
+            return StatusBarGroupContent(
+                firstLine: joinStatusBarColumns(labels, widths: widths, attributes: attributes),
+                secondLine: joinStatusBarColumns(values, widths: widths, attributes: attributes)
             )
-        )
-        return result
+        }
     }
 
     private func statusBarUsageAttributes(

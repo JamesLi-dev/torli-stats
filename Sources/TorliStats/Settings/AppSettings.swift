@@ -24,6 +24,15 @@ final class AppSettings: ObservableObject {
     @Published var showMemory: Bool {
         didSet { defaults.set(showMemory, forKey: "showMemory") }
     }
+    @Published var showGPUStatusItem: Bool {
+        didSet { defaults.set(showGPUStatusItem, forKey: "showGPUStatusItem") }
+    }
+    @Published var showDiskStatusItem: Bool {
+        didSet { defaults.set(showDiskStatusItem, forKey: "showDiskStatusItem") }
+    }
+    @Published var showFanStatusItem: Bool {
+        didSet { defaults.set(showFanStatusItem, forKey: "showFanStatusItem") }
+    }
     @Published var showDownload: Bool {
         didSet { defaults.set(showDownload, forKey: "showDownload") }
     }
@@ -270,6 +279,9 @@ final class AppSettings: ObservableObject {
         appLanguage = AppLanguageSettings.language
         showCPU = defaults.object(forKey: "showCPU") as? Bool ?? true
         showMemory = defaults.object(forKey: "showMemory") as? Bool ?? true
+        showGPUStatusItem = defaults.bool(forKey: "showGPUStatusItem")
+        showDiskStatusItem = defaults.bool(forKey: "showDiskStatusItem")
+        showFanStatusItem = defaults.bool(forKey: "showFanStatusItem")
         showDownload = defaults.object(forKey: "showDownload") as? Bool ?? true
         showUpload = defaults.object(forKey: "showUpload") as? Bool ?? true
         showCPUCard = defaults.object(forKey: "showCPUCard") as? Bool ?? true

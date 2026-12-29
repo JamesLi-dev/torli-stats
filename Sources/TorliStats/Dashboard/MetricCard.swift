@@ -8,13 +8,13 @@ struct MetricCard<Content: View, Footer: View>: View {
     let density: DashboardDensity
     let valueColor: Color
     let badgeColor: Color
-    let badgeAction: (() -> Void)?
+    let badgeAction: (detail: MetricDetail, perform: () -> Void)?
     let isInteractive: Bool
     let contentHeight: CGFloat?
     let content: Content
     let footer: Footer
 
-    init(title: String, icon: String, value: String, badge: String, density: DashboardDensity = .standard, valueColor: Color = .primary, badgeColor: Color = Color.primary.opacity(0.78), badgeAction: (() -> Void)? = nil, isInteractive: Bool = false, contentHeight: CGFloat? = nil, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer = { EmptyView() }) {
+    init(title: String, icon: String, value: String, badge: String, density: DashboardDensity = .standard, valueColor: Color = .primary, badgeColor: Color = Color.primary.opacity(0.78), badgeAction: (detail: MetricDetail, perform: () -> Void)? = nil, isInteractive: Bool = false, contentHeight: CGFloat? = nil, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer = { EmptyView() }) {
         self.title = title
         self.icon = icon
         self.value = value
@@ -51,14 +51,15 @@ struct MetricCard<Content: View, Footer: View>: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let badgeAction {
-                    Button(action: badgeAction) {
+                    let help = StatsL10n.text(badgeAction.detail.rawValue + ".details")
+                    Button(action: badgeAction.perform) {
                         DashboardChip(text: badge, tint: badgeColor, fontSize: 10, weight: .semibold, verticalPadding: 4)
                     }
                     .buttonStyle(.plain)
                     .fixedSize()
-                    .help(StatsL10n.text("network.details"))
-                    .accessibilityLabel(StatsL10n.text("network.details") + ", " + badge)
-                    .anchorPreference(key: NetworkBadgeAnchor.self, value: .bounds) { $0 }
+                    .help(help)
+                    .accessibilityLabel(help + ", " + badge)
+                    .anchorPreference(key: MetricBadgeAnchors.self, value: .bounds) { [badgeAction.detail: $0] }
                 } else if !badge.isEmpty {
                     DashboardChip(
                         text: badge,

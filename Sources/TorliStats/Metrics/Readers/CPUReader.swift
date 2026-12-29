@@ -1,10 +1,50 @@
 import Foundation
 import Darwin
 
+struct CPUTimeBreakdown: Equatable {
+    let user: Double
+    let system: Double
+    let idle: Double
+
+    init?(userTicks: UInt64, systemTicks: UInt64, idleTicks: UInt64) {
+        let total = Double(userTicks) + Double(systemTicks) + Double(idleTicks)
+        guard total > 0 else { return nil }
+        user = Double(userTicks) / total * 100
+        system = Double(systemTicks) / total * 100
+        idle = Double(idleTicks) / total * 100
+    }
+}
+
+struct CPUCoreCounts {
+    var performance: Int?
+    var efficiency: Int?
+
+    // Match the level name instead of assuming a particular core order.
+    static let current: Self = {
+        var counts = Self()
+        for index in 0..<8 {
+            let prefix = "hw.perflevel\(index)"
+            var name = [CChar](repeating: 0, count: 64)
+            var size = name.count
+            guard sysctlbyname(prefix + ".name", &name, &size, nil, 0) == 0 else { break }
+            var cores: Int32 = 0
+            size = MemoryLayout.size(ofValue: cores)
+            guard sysctlbyname(prefix + ".physicalcpu", &cores, &size, nil, 0) == 0, cores > 0 else { continue }
+            switch String(cString: name) {
+            case "Performance": counts.performance = Int(cores)
+            case "Efficiency": counts.efficiency = Int(cores)
+            default: continue
+            }
+        }
+        return counts
+    }()
+}
+
 struct CPUSnapshot {
     let total: Double
     let perCore: [Double]
     let isReady: Bool
+    var breakdown: CPUTimeBreakdown?
 }
 
 struct CPUSampler {
@@ -71,8 +111,9 @@ struct CPUSampler {
 
         var perCore: [Double] = []
         perCore.reserveCapacity(coreCount)
-        var busyTicks: UInt64 = 0
-        var totalTicks: UInt64 = 0
+        var userTicks: UInt64 = 0
+        var systemTicks: UInt64 = 0
+        var idleTicks: UInt64 = 0
 
         for core in 0..<coreCount {
             let offset = core * Int(CPU_STATE_MAX)
@@ -82,16 +123,20 @@ struct CPUSampler {
             let idle = current[offset + Int(CPU_STATE_IDLE)] - previous[offset + Int(CPU_STATE_IDLE)]
             let busy = user + system + nice
             let total = busy + idle
-            busyTicks += busy
-            totalTicks += total
+            userTicks += user + nice
+            systemTicks += system
+            idleTicks += idle
             perCore.append(total > 0 ? min(100, Double(busy) / Double(total) * 100) : 0)
         }
 
+        let busyTicks = userTicks + systemTicks
+        let totalTicks = busyTicks + idleTicks
         let overall = totalTicks > 0 ? Double(busyTicks) / Double(totalTicks) * 100 : 0
         return CPUSnapshot(
             total: min(100, max(0, overall)),
             perCore: perCore,
-            isReady: true
+            isReady: true,
+            breakdown: CPUTimeBreakdown(userTicks: userTicks, systemTicks: systemTicks, idleTicks: idleTicks)
         )
     }
 }

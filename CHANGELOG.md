@@ -4,6 +4,24 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-29
+
+### English
+
+- Enable GPU usage, disk usage, and fan speed in Settings → Status Bar. Each indicator is off by default and works in both layouts. Fan speed is shown as a percentage of maximum RPM.
+- Click the CPU or GPU core count to see CPU core types and load, or GPU utilization and memory use. The Memory pressure badge now shows app, wired, and compressed memory, swap used, and cached files.
+- The Disk card highlights free space and shows used space and its percentage below. Click the capacity badge for Trash size, read and write speeds, and, on supported SSDs, estimated health, total writes, and temperature.
+- Click the fan percentage to see individual speeds and ranges, the control mode, and the system's thermal state. Reinstall the sensor helper in Settings → Monitoring after updating to enable per-fan readings.
+- Click battery health or cycle count to check capacity, voltage, charging or discharging power, and status. Time to full or remaining battery life appears when available.
+
+### 中文
+
+- 在「设置 → 状态栏」中可分别开启 GPU 使用率、磁盘使用率和风扇转速占比。三项默认关闭，横向和竖向布局均支持。风扇百分比按当前转速与最高转速计算。
+- 点击 CPU 或 GPU 核心数，可查看 CPU 核心组成与负载分布，或 GPU 各项负载与内存占用。点击内存压力标签，可查看 App 内存、联动内存、被压缩内存、交换空间和缓存文件。
+- 磁盘卡片突出显示可用容量，底部显示已用容量和占比。点击右上角总容量，可查看废纸篓大小和读写速度。支持的固态硬盘还会显示估算健康度、累计写入量和温度。
+- 点击风扇百分比，可查看各风扇的实时转速和转速范围、控制模式及系统热状态。升级后请在「设置 → 监控」中重新安装传感器助手，以读取各风扇的数据。
+- 点击电池健康度或循环次数，可查看电池容量、电压、充放电功率和充电状态。系统提供时间估算时，还会显示距离充满的时间或预计续航。
+
 ## [1.15.0] - 2026-12-29
 
 ### English

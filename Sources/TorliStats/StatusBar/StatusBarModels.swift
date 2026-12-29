@@ -17,3 +17,20 @@ struct StatusLine {
     let download: Double
     let upload: Double
 }
+
+struct SystemStatusMetric {
+    let label: String
+    let value: String
+    let usage: Double?
+
+    static func percent(_ label: String, _ usage: Double?) -> Self {
+        Self(label: label, value: usage.map { "\(Int($0))%" } ?? "—", usage: usage)
+    }
+
+    static func fan(rpm: Int?, maximum: Int?) -> Self {
+        guard let rpm, rpm >= 0, let maximum, maximum > 0 else { return .percent("FAN", nil) }
+        // Match the dashboard badge's whole-percent rounding and upper bound.
+        let usage = min(1, Double(rpm) / Double(maximum)) * 100
+        return .percent("FAN", usage.rounded(.toNearestOrEven))
+    }
+}

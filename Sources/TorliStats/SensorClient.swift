@@ -7,9 +7,27 @@ struct FanControlResult {
     let reason: String
 }
 
+struct FanReading: Equatable, Identifiable {
+    let id: Int
+    let rpm: Int
+    let minimum: Int?
+    let maximum: Int?
+
+    init?(_ fields: [String: Int]) {
+        guard let index = fields["index"], (0...9).contains(index),
+              let speed = fields["rpm"], (0..<20_000).contains(speed) else { return nil }
+        id = index
+        rpm = speed
+        let upper = fields["maximum"].flatMap { (1..<20_000).contains($0) ? $0 : nil }
+        maximum = upper
+        minimum = fields["minimum"].flatMap { (0...(upper ?? 19_999)).contains($0) ? $0 : nil }
+    }
+}
+
 struct PrivilegedSensorValues {
     let isHelperReachable: Bool
     let isAvailable: Bool
+    let fanReadings: [FanReading]
     let fanRPM: Int?
     let fanMaxRPM: Int?
     let cpuTemperature: Double?
@@ -101,6 +119,7 @@ final class SensorClient {
                 let sensorValues = PrivilegedSensorValues(
                     isHelperReachable: true,
                     isAvailable: (values["available"] as? NSNumber)?.boolValue ?? false,
+                    fanReadings: (values["fanReadings"] as? [[String: Int]] ?? []).compactMap(FanReading.init),
                     fanRPM: (values["fanRPM"] as? NSNumber)?.intValue,
                     fanMaxRPM: (values["fanMaxRPM"] as? NSNumber)?.intValue,
                     cpuTemperature: (values["cpuTemperature"] as? NSNumber)?.doubleValue,
@@ -171,6 +190,7 @@ final class SensorClient {
     private static let unavailableValues = PrivilegedSensorValues(
         isHelperReachable: false,
         isAvailable: false,
+        fanReadings: [],
         fanRPM: nil,
         fanMaxRPM: nil,
         cpuTemperature: nil,

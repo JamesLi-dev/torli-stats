@@ -5,7 +5,9 @@ import Observation
 private struct HighFrequencySnapshot {
     let cpu: Double
     let cpuPerCore: [Double]
-    let gpu: Double
+    let cpuBreakdown: CPUTimeBreakdown?
+    let gpu: Double?
+    let memoryBreakdown: MemoryBreakdown?
     let memory: Double
     let memoryUsed: String
     let memoryTotal: String
@@ -21,9 +23,7 @@ private struct HighFrequencySnapshot {
 }
 
 private struct LowFrequencySnapshot {
-    let diskUsage: Double
-    let diskTotal: String
-    let diskFree: String
+    let disk: DiskSnapshot?
     let battery: BatterySnapshot
     let bluetoothBatteries: [BluetoothBatterySnapshot]
     let processes: [ProcessRow]
@@ -37,14 +37,14 @@ final class MetricsStore: ObservableObject {
 
     private(set) var cpu = 0.0
     private(set) var cpuPerCore: [Double] = []
-    private(set) var gpu = 0.0
+    private(set) var cpuBreakdown: CPUTimeBreakdown?
+    private(set) var gpu: Double?
+    private(set) var memoryBreakdown: MemoryBreakdown?
     private(set) var memory = 0.0
     private(set) var memoryUsed = "—"
     private(set) var memoryTotal = "—"
     private(set) var memoryPressure: MemoryPressureLevel = .unknown
-    private(set) var diskUsage = 0.0
-    private(set) var diskTotal = "—"
-    private(set) var diskFree = "—"
+    private(set) var disk: DiskSnapshot?
     private(set) var download = 0.0
     private(set) var upload = 0.0
     private(set) var battery = BatterySnapshot(
@@ -58,6 +58,7 @@ final class MetricsStore: ObservableObject {
     )
     private(set) var deviceInfo = DeviceInfo.placeholder()
     private(set) var bluetoothBatteries: [BluetoothBatterySnapshot] = []
+    private(set) var fanReadings: [FanReading] = []
     private(set) var fanRPM: Int?
     private(set) var fanMaxRPM: Int?
     private(set) var cpuTemperature: Double?
@@ -281,6 +282,7 @@ final class MetricsStore: ObservableObject {
                 self.pollSensorIfNeeded()
             } else {
                 DispatchQueue.main.async {
+                    self.fanReadings = []
                     self.fanRPM = nil
                     self.fanMaxRPM = nil
                     self.cpuTemperature = nil
@@ -292,7 +294,7 @@ final class MetricsStore: ObservableObject {
 
     /// Low-frequency readers can be substantially more expensive than CPU and
     /// network sampling (notably process enumeration and the privileged sensor
-    /// helper). Keep them dormant until a visible Dashboard module needs them.
+    /// helper). Only poll for active dashboard, menu bar and fan control consumers.
     func setLowFrequencyMonitoring(
         disk: Bool,
         bluetooth: Bool,
@@ -315,6 +317,7 @@ final class MetricsStore: ObservableObject {
                 self.lastSensorSampleUptime = nil
                 DispatchQueue.main.async {
                     self.objectWillChange.send()
+                    self.fanReadings = []
                     self.fanRPM = nil
                     self.fanMaxRPM = nil
                     self.cpuTemperature = nil
@@ -456,16 +459,20 @@ final class MetricsStore: ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         let stableGPU: Double
         if gpuMonitoringEnabled {
-            if !hasGPUSample || lastGPUSampleTime.map({ now - $0 >= gpuSampleInterval }) == true {
-                let rawGPU = GPUReader.usage()
-                recentGPUSamples.append(rawGPU)
+            if lastGPUSampleTime.map({ now - $0 >= gpuSampleInterval }) ?? true {
+                if let rawGPU = GPUReader.usage() {
+                    recentGPUSamples.append(rawGPU)
+                } else {
+                    recentGPUSamples.removeAll()
+                    hasGPUSample = false
+                }
                 if recentGPUSamples.count > 5 { recentGPUSamples.removeFirst() }
                 lastGPUSampleTime = now
             }
             stableGPU = median(recentGPUSamples)
             // IORegistry 的 GPU 利用率是瞬时采样，偶尔会出现 0/100 的尖峰。
             workerGPU = hasGPUSample ? workerGPU * 0.7 + stableGPU * 0.3 : stableGPU
-            hasGPUSample = true
+            hasGPUSample = !recentGPUSamples.isEmpty
         } else {
             stableGPU = 0
             workerGPU = 0
@@ -499,7 +506,9 @@ final class MetricsStore: ObservableObject {
         let snapshot = HighFrequencySnapshot(
             cpu: sampledCPU,
             cpuPerCore: sampledPerCore,
-            gpu: workerGPU,
+            cpuBreakdown: shouldPublishCPU ? cpuSnapshot.breakdown : nil,
+            gpu: hasGPUSample ? workerGPU : nil,
+            memoryBreakdown: memorySnapshot.breakdown,
             memory: memory,
             memoryUsed: memorySnapshot.used,
             memoryTotal: memorySnapshot.total,
@@ -563,9 +572,7 @@ final class MetricsStore: ObservableObject {
         updatePowerSource(battery)
 
         let snapshot = LowFrequencySnapshot(
-            diskUsage: disk?.usage ?? 0,
-            diskTotal: disk.map { formatBytes($0.total) } ?? "—",
-            diskFree: disk.map { formatBytes($0.free) } ?? "—",
+            disk: disk,
             battery: battery,
             bluetoothBatteries: bluetooth,
             processes: processes,
@@ -638,6 +645,7 @@ final class MetricsStore: ObservableObject {
                 // still update on machines that do not expose fan RPM.
                 DispatchQueue.main.async {
                     self.objectWillChange.send()
+                    self.fanReadings = values.fanReadings
                     if let fanRPM = values.fanRPM { self.fanRPM = fanRPM }
                     self.fanMaxRPM = values.fanMaxRPM
                     if let cpuTemperature = values.cpuTemperature { self.cpuTemperature = cpuTemperature }
@@ -651,7 +659,9 @@ final class MetricsStore: ObservableObject {
         objectWillChange.send()
         cpu = snapshot.cpu
         cpuPerCore = snapshot.cpuPerCore
+        cpuBreakdown = snapshot.cpuBreakdown
         gpu = snapshot.gpu
+        memoryBreakdown = snapshot.memoryBreakdown
         memory = snapshot.memory
         memoryUsed = snapshot.memoryUsed
         memoryTotal = snapshot.memoryTotal
@@ -668,9 +678,7 @@ final class MetricsStore: ObservableObject {
 
     private func apply(_ snapshot: LowFrequencySnapshot) {
         objectWillChange.send()
-        diskUsage = snapshot.diskUsage
-        diskTotal = snapshot.diskTotal
-        diskFree = snapshot.diskFree
+        disk = snapshot.disk
         battery = snapshot.battery
         bluetoothBatteries = snapshot.bluetoothBatteries
         processes = snapshot.processes
@@ -691,12 +699,5 @@ final class MetricsStore: ObservableObject {
         let sorted = values.sorted()
         guard !sorted.isEmpty else { return 0 }
         return sorted[sorted.count / 2]
-    }
-
-
-    private func formatBytes(_ bytes: UInt64) -> String {
-        let gigabytes = Double(bytes) / 1_000_000_000
-        if gigabytes >= 1 { return String(format: "%.0f GB", gigabytes) }
-        return String(format: "%.0f MB", Double(bytes) / 1_000_000)
     }
 }

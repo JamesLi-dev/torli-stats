@@ -6,6 +6,7 @@ struct PowerStatusView: View {
     let bluetoothBatteries: [BluetoothBatterySnapshot]
     let isPrivacyMode: Bool
     let density: DashboardDensity
+    let showDetails: (MetricDetail) -> Void
 
     private let columns = [
         GridItem(.flexible(minimum: 0), spacing: 8, alignment: .leading),
@@ -27,6 +28,13 @@ struct PowerStatusView: View {
         }
     }
 
+    private func detailButton<Content: View>(_ detail: MetricDetail, @ViewBuilder label: () -> Content) -> some View {
+        Button { showDetails(detail) } label: { label() }
+            .buttonStyle(.plain)
+            .help(StatsL10n.text("power.details"))
+            .anchorPreference(key: MetricBadgeAnchors.self, value: .bounds) { [detail: $0] }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -36,21 +44,27 @@ struct PowerStatusView: View {
                 Spacer()
                 if density != .compact {
                     HStack(spacing: 5) {
-                        PowerTag(text: battery.health.map { StatsL10n.format("dashboard.health", Int($0)) } ?? StatsL10n.text("dashboard.health_unavailable"), color: healthColor)
+                        detailButton(.power) {
+                            PowerTag(text: battery.health.map { StatsL10n.format("dashboard.health", Int($0)) } ?? StatsL10n.text("dashboard.health_unavailable"), color: healthColor)
+                        }
                         PowerTag(text: thermalText, color: thermalColor)
-                        PowerTag(text: battery.cycleCount.map { StatsL10n.format("dashboard.cycles", $0) } ?? StatsL10n.text("dashboard.cycles_unavailable"))
+                        detailButton(.cycles) {
+                            PowerTag(text: battery.cycleCount.map { StatsL10n.format("dashboard.cycles", $0) } ?? StatsL10n.text("dashboard.cycles_unavailable"))
+                        }
                     }
                 }
             }
 
             if density == .compact {
                 HStack(spacing: 8) {
-                    CompactBluetoothBatteryRing(
-                        value: battery.percentage,
-                        icon: "laptopcomputer",
-                        color: batteryColor,
-                        accessibilityName: "MacBook"
-                    )
+                    detailButton(.power) {
+                        CompactBluetoothBatteryRing(
+                            value: battery.percentage,
+                            icon: "laptopcomputer",
+                            color: batteryColor,
+                            accessibilityName: "MacBook"
+                        )
+                    }
                     ForEach(Array(bluetoothBatteries.prefix(4).enumerated()), id: \.offset) { index, device in
                         CompactBluetoothBatteryRing(
                             value: device.percentage,

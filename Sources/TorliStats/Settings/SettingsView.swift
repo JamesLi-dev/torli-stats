@@ -67,7 +67,9 @@ struct SettingsView: View {
     var visibleStatusBarGroups: [StatusBarMetricGroup] {
         settings.statusBarMetricOrder.filter { group in
             switch group {
-            case .system: return settings.showCPU || settings.showMemory
+            case .system:
+                return settings.showCPU || settings.showMemory || settings.showGPUStatusItem
+                    || settings.showDiskStatusItem || settings.showFanStatusItem
             case .network: return settings.showDownload || settings.showUpload
             case .cpuTemperature: return settings.showCPUTemperatureStatusItem
             case .gpuTemperature: return settings.showGPUTemperatureStatusItem

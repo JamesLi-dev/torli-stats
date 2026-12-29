@@ -9,6 +9,7 @@ extension AppSettings {
         }
 
         [
+            "showGPUStatusItem", "showDiskStatusItem", "showFanStatusItem",
             "themePreference", "showCPU", "showMemory", "showDownload", "showUpload",
             "showCPUCard", "showGPUCard", "showMemoryCard", "showDiskCard",
             "showNetworkCard", "publicNetworkLookupEnabled", "showNetworkApplicationsCard", "showFanCard", "showTypingCard", "showPowerCard", "showProcessesCard",
@@ -19,6 +20,9 @@ extension AppSettings {
         theme = .system
         showCPU = true
         showMemory = true
+        showGPUStatusItem = false
+        showDiskStatusItem = false
+        showFanStatusItem = false
         showDownload = true
         showUpload = true
         showCPUCard = true

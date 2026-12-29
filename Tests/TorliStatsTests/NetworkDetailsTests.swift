@@ -90,7 +90,7 @@ final class NetworkDetailsTests: XCTestCase {
                 for y in [15, height / 2, height - 40] {
                     let anchor = CGRect(x: x, y: y, width: 42, height: 20)
                     let size = CGSize(width: 360, height: height)
-                    let layout = NetworkBubblePlacement(anchor: anchor, panel: size, rows: 7)
+                    let layout = MetricBubblePlacement(anchor: anchor, panel: size, rows: 7)
                     XCTAssertTrue(CGRect(origin: .zero, size: size).contains(layout.frame))
                     XCTAssertFalse(layout.frame.intersects(anchor))
                     XCTAssertEqual(layout.arrowX + layout.frame.minX, anchor.midX)

@@ -14,6 +14,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "CZstd"),
+        .target(name: "CNVMeSMART"),
         .executableTarget(name: "TorliStatsCommunity", dependencies: ["TorliStats"]),
         .testTarget(
             name: "TorliStatsTests",
@@ -25,7 +26,7 @@ let package = Package(
         ),
         .target(
             name: "TorliStats",
-            dependencies: ["TorliStatsShared", "CZstd"],
+            dependencies: ["TorliStatsShared", "CZstd", "CNVMeSMART"],
             path: "Sources/TorliStats",
             resources: [
                 .process("NotesResources"),

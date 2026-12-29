@@ -8,7 +8,29 @@ enum MemoryPressureLevel {
     case unknown
 }
 
+/// VM estimate of physical memory usage. App memory excludes file-backed caches,
+/// and compressor pages represent physical storage rather than logical size.
+struct MemoryBreakdown: Equatable {
+    let app: UInt64
+    let wired: UInt64
+    let compressed: UInt64
+    let cachedFiles: UInt64
+
+    init(stats: vm_statistics64, pageSize: UInt64) {
+        // Exclude reclaimable pages from App Memory. The VM counters can briefly overlap.
+        let anonymous = UInt64(stats.internal_page_count)
+        app = (anonymous - min(anonymous, UInt64(stats.purgeable_count))) * pageSize
+        wired = UInt64(stats.wire_count) * pageSize
+        compressed = UInt64(stats.compressor_page_count) * pageSize
+        // Reclaimable file-backed and purgeable pages are outside the used total.
+        cachedFiles = (UInt64(stats.external_page_count) + UInt64(stats.purgeable_count)) * pageSize
+    }
+
+    var used: UInt64 { app + wired + compressed }
+}
+
 struct MemorySnapshot {
+    let breakdown: MemoryBreakdown?
     let percentage: Double
     let used: String
     let total: String
@@ -16,6 +38,13 @@ struct MemorySnapshot {
 }
 
 enum MemoryReader {
+    static func swapUsed() async -> UInt64? {
+        var usage = xsw_usage()
+        var size = MemoryLayout.size(ofValue: usage)
+        guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 else { return nil }
+        return usage.xsu_used
+    }
+
     static func snapshot() -> MemorySnapshot {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(
@@ -31,6 +60,7 @@ enum MemoryReader {
         let pressure = memoryPressureLevel()
         guard result == KERN_SUCCESS, totalBytes > 0 else {
             return MemorySnapshot(
+                breakdown: nil,
                 percentage: 0,
                 used: "—",
                 total: format(totalBytes),
@@ -38,26 +68,15 @@ enum MemoryReader {
             )
         }
 
-        let usedBytes = usedBytes(stats: stats, pageSize: UInt64(vm_page_size), totalBytes: totalBytes)
+        let breakdown = MemoryBreakdown(stats: stats, pageSize: UInt64(vm_page_size))
+        let usedBytes = min(totalBytes, breakdown.used)
         return MemorySnapshot(
+            breakdown: breakdown,
             percentage: min(100, max(0, Double(usedBytes) / Double(totalBytes) * 100)),
             used: format(usedBytes),
             total: format(totalBytes),
             pressure: pressure
         )
-    }
-
-    /// Estimate app + wired + physically compressed memory. Anonymous pages
-    /// include inactive app memory; file-backed cache is not counted as app
-    /// memory. Subtract purgeable pages without unsigned underflow. Compressor
-    /// pages describe physical storage, not the uncompressed logical size.
-    /// This is a VM-counter estimate, not an exact Activity Monitor replica.
-    static func usedBytes(stats: vm_statistics64, pageSize: UInt64, totalBytes: UInt64) -> UInt64 {
-        let anonymous = UInt64(stats.internal_page_count)
-        let purgeable = UInt64(stats.purgeable_count)
-        let appPages = anonymous - min(anonymous, purgeable)
-        let usedPages = appPages + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)
-        return min(totalBytes, usedPages * pageSize)
     }
 
     private static func memoryPressureLevel() -> MemoryPressureLevel {

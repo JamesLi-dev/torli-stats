@@ -59,7 +59,6 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
             lowBatteryThreshold: settings.lowBatteryThreshold
         )
         store.setSensorHelperEnabled(settings.sensorHelperEnabled)
-        store.setGPUMonitoringEnabled(settings.showGPUCard)
         updateMetricsCollectionRequirements()
         store.setMonitoringPauseState(monitoringPauseController.isPaused, message: nil)
     }
@@ -160,7 +159,6 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         observeSetting(settings.$sensorHelperChecking) { $0.updateStatusTitle($0.store.statusLine) }
         observeSetting(settings.$fanControlMode) { $0.updateMetricsCollectionRequirements() }
         observeSetting(settings.$showGPUCard) { app in
-            app.store.setGPUMonitoringEnabled(app.settings.showGPUCard)
             app.updateMetricsCollectionRequirements()
             app.updatePopoverSize()
         }
@@ -214,6 +212,12 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
 
         observeSetting(settings.$showCPU) { $0.updateStatusTitle($0.store.statusLine) }
         observeSetting(settings.$showMemory) { $0.updateStatusTitle($0.store.statusLine) }
+        for setting in [settings.$showGPUStatusItem, settings.$showDiskStatusItem, settings.$showFanStatusItem] {
+            observeSetting(setting) { app in
+                app.updateMetricsCollectionRequirements()
+                app.updateStatusTitle(app.store.statusLine)
+            }
+        }
         observeSetting(settings.$showDownload) { $0.updateStatusTitle($0.store.statusLine) }
         observeSetting(settings.$showUpload) { $0.updateStatusTitle($0.store.statusLine) }
         observeSetting(settings.$showCodexStatusItem) { app in
@@ -432,13 +436,14 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
 
     func updateMetricsCollectionRequirements() {
         let dashboardVisible = dashboardPanel.isShown
+        store.setGPUMonitoringEnabled(settings.showGPUCard || settings.showGPUStatusItem)
         store.setLowFrequencyMonitoring(
-            disk: dashboardVisible && settings.showDiskCard,
+            disk: settings.showDiskStatusItem || (dashboardVisible && settings.showDiskCard),
             bluetooth: dashboardVisible && settings.showPowerCard,
             processes: dashboardVisible && settings.showProcessesCard,
             sensorReadings: (dashboardVisible && (settings.showCPUCard || settings.showGPUCard || settings.showFanCard))
                 || settings.showCPUTemperatureStatusItem || settings.showGPUTemperatureStatusItem
-                || settings.fanControlMode != .automatic
+                || settings.showFanStatusItem || settings.fanControlMode != .automatic
         )
         store.setNetworkApplicationMonitoring(dashboardVisible && settings.showNetworkApplicationsCard)
     }

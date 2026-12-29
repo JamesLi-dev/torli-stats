@@ -9,7 +9,7 @@ public enum SensorServiceConstants {
     /// helper only accepts XPC clients satisfying it.
     public static let clientRequirementPath = "/Library/PrivilegedHelperTools/TorliStatsHelper.requirement"
     public static let protocolVersion = 5
-    public static let helperVersion = "1.5"
+    public static let helperVersion = "1.6"
 }
 
 public enum FanControlMode: Int, CaseIterable, Sendable {

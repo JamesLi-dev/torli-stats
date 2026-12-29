@@ -15,6 +15,10 @@ extension SettingsView {
                     ], alignment: .leading, spacing: 10) {
                         Toggle("CPU", isOn: $settings.showCPU)
                         Toggle(StatsL10n.text("module.memory"), isOn: $settings.showMemory)
+                        Toggle(StatsL10n.text("status_bar.gpu_usage"), isOn: $settings.showGPUStatusItem)
+                        Toggle(StatsL10n.text("status_bar.disk_usage"), isOn: $settings.showDiskStatusItem)
+                        Toggle(StatsL10n.text("status_bar.fan_speed"), isOn: $settings.showFanStatusItem)
+                            .help(StatsL10n.text("status_bar.fan_help"))
                         Toggle(StatsL10n.text("settings.status_bar.download"), isOn: $settings.showDownload)
                         Toggle(StatsL10n.text("settings.status_bar.upload"), isOn: $settings.showUpload)
                         Toggle(StatsL10n.text("sensor.cpu_temperature_short"), isOn: $settings.showCPUTemperatureStatusItem)

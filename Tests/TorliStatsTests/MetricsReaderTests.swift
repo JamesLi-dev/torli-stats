@@ -29,7 +29,8 @@ final class MetricsReaderTests: XCTestCase {
             ["other": 100]
         ]), 40)
         XCTAssertEqual(GPUReader.utilization([["PerformanceStatistics": ["Device Utilization %": 20]]]), 20)
-        XCTAssertEqual(GPUReader.utilization([]), 0)
+        XCTAssertNil(GPUReader.utilization([]))
+        XCTAssertEqual(GPUReader.utilization([["PerformanceStatistics": ["Renderer Utilization %": 0]]]), 0)
     }
 
     func testPluggedInButFullBatteryIsNotCharging() {

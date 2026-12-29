@@ -34,7 +34,7 @@ struct DashboardView: View {
 
     @AppStorage("dashboardSelectedTab") private var selectedTab = "monitoring"
     @ObservedObject private var network = NetworkConnectionStore.shared
-    @State private var showsNetworkDetails = false
+    @State private var selectedDetail: MetricDetail?
     @State private var headerHeight: CGFloat = 0
     @State private var measuredContent: DashboardContentSize?
     @Environment(\.colorScheme) private var colorScheme
@@ -155,10 +155,13 @@ struct DashboardView: View {
             if selectedTab != activeTab { selectedTab = activeTab }
         }
         .onChange(of: selectedTab) { _, _ in
-            showsNetworkDetails = false
+            selectedDetail = nil
             onTabChange()
         }
-        .onChange(of: settings.showNetworkCard) { _, _ in showsNetworkDetails = false }
+        .onChange(of: [settings.showNetworkCard, settings.showMemoryCard, settings.showDiskCard,
+                       settings.showCPUCard, settings.showGPUCard, settings.showFanCard, settings.showPowerCard]) { _, _ in
+            selectedDetail = nil
+        }
         .onPreferenceChange(DashboardHeaderHeightKey.self) { height in
             headerHeight = height
             reportMeasuredHeight()
@@ -174,21 +177,48 @@ struct DashboardView: View {
         .frame(width: Self.panelWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(panelSurface)
-        .overlayPreferenceValue(NetworkBadgeAnchor.self) { anchor in
-            if showsNetworkDetails, let anchor, let connection = network.connection {
+        .overlayPreferenceValue(MetricBadgeAnchors.self) { anchors in
+            if let detail = selectedDetail, let anchor = anchors[detail],
+               detail != .network || network.connection != nil {
                 GeometryReader { proxy in
-                    Color.clear.contentShape(Rectangle()).onTapGesture { showsNetworkDetails = false }
-                    NetworkDetailsBubble(
-                        anchor: proxy[anchor], panelSize: proxy.size, connection: connection,
-                        store: network, privacy: settings.privacyMode,
-                        autoLookup: settings.publicNetworkLookupEnabled && !store.isMonitoringPaused
-                    )
-                    .id(network.revision)
+                    Color.clear.contentShape(Rectangle()).onTapGesture { selectedDetail = nil }
+                    detailBubble(detail, anchor: proxy[anchor], panelSize: proxy.size)
                 }
             }
         }
         .clipShape(DashboardLayout.popoverShape)
         .preferredColorScheme(settings.theme.colorScheme)
+    }
+
+    @ViewBuilder
+    private func detailBubble(_ detail: MetricDetail, anchor: CGRect, panelSize: CGSize) -> some View {
+        switch detail {
+        case .network:
+            if let connection = network.connection {
+                NetworkDetailsBubble(
+                    anchor: anchor, panelSize: panelSize, connection: connection,
+                    store: network, privacy: settings.privacyMode,
+                    autoLookup: settings.publicNetworkLookupEnabled && !store.isMonitoringPaused
+                )
+                .id(network.revision)
+            }
+        case .memory:
+            MemoryDetailsBubble(anchor: anchor, panelSize: panelSize, breakdown: store.memoryBreakdown,
+                                paused: store.isMonitoringPaused)
+        case .cpu:
+            CPUDetailsBubble(anchor: anchor, panelSize: panelSize, chip: store.deviceInfo.cpuModel,
+                             load: store.cpuBreakdown, cores: .current)
+        case .gpu:
+            GPUDetailsBubble(anchor: anchor, panelSize: panelSize, paused: store.isMonitoringPaused)
+        case .fan:
+            FanDetailsBubble(anchor: anchor, panelSize: panelSize, fans: store.fanReadings,
+                             rpm: store.fanRPM, maximum: store.fanMaxRPM, mode: settings.fanControlMode,
+                             thermal: store.battery.thermalState)
+        case .power, .cycles:
+            PowerDetailsBubble(anchor: anchor, panelSize: panelSize, paused: store.isMonitoringPaused)
+        case .disk:
+            DiskDetailsBubble(anchor: anchor, panelSize: panelSize, paused: store.isMonitoringPaused)
+        }
     }
 
     private func reportMeasuredHeight() {
@@ -353,7 +383,8 @@ struct DashboardView: View {
     private func metricCard(for module: DashboardModule) -> some View {
         switch module {
         case .cpu:
-            MetricCard(title: "CPU", icon: "cpu", value: "\(Int(store.cpu))%", badge: StatsL10n.format("dashboard.cpu_cores", store.cpuPerCore.count), density: settings.dashboardDensity, valueColor: highUsageColor(store.cpu, warning: 70, critical: 90)) {
+            MetricCard(title: "CPU", icon: "cpu", value: "\(Int(store.cpu))%", badge: StatsL10n.format("dashboard.cpu_cores", store.cpuPerCore.count), density: settings.dashboardDensity, valueColor: highUsageColor(store.cpu, warning: 70, critical: 90),
+                       badgeAction: (.cpu, { selectedDetail = .cpu })) {
                 CPUBarChart(values: store.cpuPerCore)
             } footer: {
                 if settings.showTemperatureTags {
@@ -361,7 +392,8 @@ struct DashboardView: View {
                 }
             }
         case .gpu:
-            MetricCard(title: "GPU", icon: "display", value: "\(Int(store.gpu))%", badge: store.deviceInfo.gpuCores.map { StatsL10n.format("dashboard.gpu_cores", $0) } ?? "—", density: settings.dashboardDensity) {
+            MetricCard(title: "GPU", icon: "display", value: store.gpu.map { "\(Int($0))%" } ?? "—", badge: store.deviceInfo.gpuCores.map { StatsL10n.format("dashboard.gpu_cores", $0) } ?? "—", density: settings.dashboardDensity,
+                       badgeAction: (.gpu, { selectedDetail = .gpu })) {
                 Sparkline(values: store.gpuHistory, color: AppColors.warning)
             } footer: {
                 HStack(spacing: 6) {
@@ -381,7 +413,8 @@ struct DashboardView: View {
                 badge: memoryPressureTitle,
                 density: settings.dashboardDensity,
                 valueColor: highUsageColor(store.memory, warning: 75, critical: 90),
-                badgeColor: memoryPressureColor
+                badgeColor: memoryPressureColor,
+                badgeAction: (.memory, { selectedDetail = .memory })
             ) {
                 Sparkline(values: store.memoryHistory, color: AppColors.caution)
             } footer: {
@@ -389,10 +422,19 @@ struct DashboardView: View {
                     .help(StatsL10n.text("dashboard.memory_usage_help"))
             }
         case .disk:
-            MetricCard(title: StatsL10n.text("dashboard.disk"), icon: "internaldrive", value: "\(Int(store.diskUsage))%", badge: store.diskTotal, density: settings.dashboardDensity, valueColor: highUsageColor(store.diskUsage, warning: 80, critical: 90)) {
-                DashboardProgressBar(value: store.diskUsage / 100, tint: DashboardPalette.diskProgress)
+            let disk = store.disk
+            let usage = disk?.usage ?? 0
+            MetricCard(
+                title: StatsL10n.text("dashboard.disk"), icon: "internaldrive",
+                value: disk.map { StatsL10n.format("dashboard.available_space", DiskReader.formatBytes($0.free)) } ?? "—",
+                badge: disk.map { DiskReader.formatBytes($0.total) } ?? "—",
+                density: settings.dashboardDensity,
+                valueColor: highUsageColor(usage, warning: 80, critical: 90),
+                badgeAction: (.disk, { selectedDetail = .disk })
+            ) {
+                DashboardProgressBar(value: usage / 100, tint: DashboardPalette.diskProgress)
             } footer: {
-                Text(StatsL10n.format("dashboard.available_space", store.diskFree))
+                Text(disk.map { StatsL10n.format("disk.used", DiskReader.formatBytes($0.used), Int($0.usage)) } ?? "—")
             }
         case .network:
             MetricCard(
@@ -401,7 +443,7 @@ struct DashboardView: View {
                 value: formatRate(store.download),
                 badge: network.connection?.kind.title ?? "…",
                 density: settings.dashboardDensity,
-                badgeAction: { showsNetworkDetails.toggle() }
+                badgeAction: (.network, { selectedDetail = .network })
             ) {
                 NetworkChart(download: store.networkDownloadHistory, upload: store.networkUploadHistory)
             } footer: {
@@ -426,8 +468,9 @@ struct DashboardView: View {
                 value: useCompactFanLayout ? (store.fanRPM.map(String.init) ?? "—") : "",
                 badge: (settings.fanControlApplying || settings.fanControlTransitioning)
                     ? StatsL10n.text("fan.control.transitioning")
-                    : fanPercentage.map { StatsL10n.format("dashboard.fan_percent", $0) } ?? (useCompactFanLayout ? "RPM" : ""),
+                    : fanPercentage.map { StatsL10n.format("dashboard.fan_percent", $0) } ?? (useCompactFanLayout ? "RPM" : (hasFanData ? "—" : "")),
                 density: settings.dashboardDensity,
+                badgeAction: hasFanData ? (.fan, { selectedDetail = .fan }) : nil,
                 contentHeight: useCompactFanLayout ? nil : (hasFanData ? 54 : 66)
             ) {
                 if !settings.sensorHelperEnabled || store.fanRPM == nil {
@@ -542,7 +585,8 @@ struct DashboardView: View {
                 battery: store.battery,
                 bluetoothBatteries: store.bluetoothBatteries,
                 isPrivacyMode: settings.privacyMode,
-                density: settings.dashboardDensity
+                density: settings.dashboardDensity,
+                showDetails: { selectedDetail = $0 }
             )
         case .codex:
             CodexUsageView(

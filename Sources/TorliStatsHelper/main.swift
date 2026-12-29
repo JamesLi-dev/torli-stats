@@ -145,14 +145,26 @@ private enum SMCReader {
 
         // Zero is a valid reading: a MacBook fan can be stopped. Only an
         // absent/unreadable key should be treated as missing.
+        var details: [[String: Int]] = []
         let fanReadings = fanKeys.compactMap { key -> (current: Double, maximum: Double?)? in
             guard let current = smc.readNumber(key), current >= 0, current < 20_000 else { return nil }
             let maximumKey = String(key.dropLast(2)) + "Mx"
             let maximum = smc.readNumber(maximumKey).flatMap { value in
                 value > 0 && value < 20_000 ? value : nil
             }
+            if let index = Int(key.dropFirst().prefix(1)) {
+                var detail = ["index": index, "rpm": Int(current.rounded())]
+                detail["maximum"] = maximum.map { Int($0.rounded()) }
+                if let minimum = smc.readNumber(String(key.dropLast(2)) + "Mn"),
+                   minimum >= 0, minimum <= (maximum ?? 19_999) {
+                    detail["minimum"] = Int(minimum.rounded())
+                }
+                details.append(detail)
+            }
             return (current, maximum)
         }
+        // Additive metadata for protocol 5. Keep the existing aggregate fields for older clients.
+        result["fanReadings"] = details
         if let reading = fanReadings.max(by: { $0.current < $1.current }) {
             lastFanRPM = Int(reading.current.rounded())
             // Multiple fans can have different limits. The dashboard reports
