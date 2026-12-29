@@ -32,10 +32,16 @@ class Edge(BaseHTTPRequestHandler):
         while n > 0:
             size = min(n, 65536)
             if self.server.rate:
+                # Reserve a slot on the shared link, then wait without blocking
+                # other streams. Allow up to one sample of scheduler catch-up.
                 with self.server.pace:
                     now = time.monotonic()
-                    self.server.next = max(self.server.next, now - 0.005) + size * 8 / self.server.rate / 1e6
-                    time.sleep(max(0, self.server.next - now))
+                    start = max(self.server.deadlines.get(upload, now), now - 0.1)
+                    deadline = start + size * 8 / self.server.rate / 1e6
+                    self.server.deadlines[upload] = deadline
+                delay = deadline - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
             if upload:
                 if not self.rfile.read(size):
                     return
@@ -171,6 +177,7 @@ def smoke(tmp):
 
     def run(args, status=0):
         http.down = http.up = 0
+        http.deadlines = {}
         p = subprocess.run([exe, *args.split()], cwd=home, env=env, timeout=35, capture_output=True)
         events = [json.loads(line) for line in p.stdout.splitlines()]
         assert p.returncode == status, (p.returncode, events[-1:], p.stderr)
@@ -225,7 +232,6 @@ def smoke(tmp):
     assert r['node'] == 'cloudflare'
     assert http.up == 50000000 and http.down == 250000000 and r['up_mbps'] > 0 and udp.count == 0
     assert r['timings']['down_steady_secs'] < 0.5
-    http.next = 0
     http.rate = 80
     r = run('--quick')
     assert 5 <= r['timings']['down_elapsed_s'] < 6.5
