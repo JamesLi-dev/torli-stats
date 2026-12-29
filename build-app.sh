@@ -20,7 +20,7 @@ python3 -B "$BLIP/scripts/sync.py" --local
 export CARGO_TARGET_DIR="$BLIP/target"
 cargo build --manifest-path "$BLIP/Cargo.toml" --release --locked --target aarch64-apple-darwin
 SPEED_ENGINE="$CARGO_TARGET_DIR/aarch64-apple-darwin/release/torli-blip"
-lipo -verify_arch arm64 "$SPEED_ENGINE"
+lipo "$SPEED_ENGINE" -verify_arch arm64
 
 swift build --package-path "$PACKAGE_ROOT" -c release --product "$PRODUCT"
 BIN_DIR="$(swift build --package-path "$PACKAGE_ROOT" -c release --show-bin-path)"

@@ -278,7 +278,7 @@ def verify():
     with tempfile.TemporaryDirectory() as temp:
         tmp = Path(temp)
         exe = ROOT / 'target/release/torli-blip'
-        subprocess.run(['lipo', '-verify_arch', 'arm64', exe], check=True)
+        subprocess.run(['lipo', exe, '-verify_arch', 'arm64'], check=True)
         subprocess.run(['codesign', '--verify', '--strict', exe], check=True)
         bundle = tmp / 'Helpers'
         bundle.mkdir()
