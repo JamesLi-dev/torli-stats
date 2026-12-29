@@ -243,6 +243,7 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         observeSetting(settings.$statusBarUsageColorsEnabled) { $0.updateStatusTitle($0.store.statusLine) }
         observeSetting(settings.$networkRateUnit) { $0.updateStatusTitle($0.store.statusLine) }
         observeSetting(settings.$networkRateDecimalPlaces) { $0.updateStatusTitle($0.store.statusLine) }
+        settings.$privacyMode.sink { SpeedTestService.shared.setPrivacy($0) }.store(in: &cancellables)
         observeSetting(settings.$privacyMode) { $0.updateStatusTitle($0.store.statusLine) }
         observeSetting(settings.$showStatusBarLogo) { $0.updateStatusBarLogo() }
         observeSetting(settings.$statusBarLogoAnimation) { $0.updateStatusBarLogo() }

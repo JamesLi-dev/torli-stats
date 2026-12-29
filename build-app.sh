@@ -15,6 +15,13 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 
+BLIP="$ROOT/tools/blip-lite"
+python3 -B "$BLIP/scripts/sync.py" --local
+export CARGO_TARGET_DIR="$BLIP/target"
+cargo build --manifest-path "$BLIP/Cargo.toml" --release --locked --target aarch64-apple-darwin
+SPEED_ENGINE="$CARGO_TARGET_DIR/aarch64-apple-darwin/release/torli-blip"
+lipo -verify_arch arm64 "$SPEED_ENGINE"
+
 swift build --package-path "$PACKAGE_ROOT" -c release --product "$PRODUCT"
 BIN_DIR="$(swift build --package-path "$PACKAGE_ROOT" -c release --show-bin-path)"
 swift build --package-path "$ROOT" -c release --product TorliStatsHelper
@@ -23,6 +30,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Licenses" \
   "$APP/Contents/Library/LaunchDaemons" \
   "$APP/Contents/Library/LaunchServices"
+mkdir -p "$APP/Contents/Helpers"
+cp "$SPEED_ENGINE" "$APP/Contents/Helpers/torli-blip"
+cp "$BLIP/LICENSE" "$APP/Contents/Resources/Licenses/Blip-MIT.txt"
+python3 -B "$BLIP/scripts/licenses.py" "$APP/Contents/Resources/Licenses/Blip-dependencies.txt"
 cp "$BIN_DIR/$PRODUCT" "$APP/Contents/MacOS/$PRODUCT"
 cp "$HELPER_BIN_DIR/TorliStatsHelper" \
   "$APP/Contents/Library/LaunchServices/TorliStatsHelper"
@@ -55,7 +66,9 @@ cp "$ROOT/TorliStatsHelper.plist" "$APP/Contents/Library/LaunchDaemons/TorliStat
 # LaunchDaemon authorization requires a Developer ID signed/notarized app.
 # Local development keeps using the ad-hoc '-' identity by default.
 SIGNING_IDENTITY="${CODE_SIGN_IDENTITY:--}"
+codesign --force --sign "$SIGNING_IDENTITY" "$APP/Contents/Helpers/torli-blip"
 codesign --force --deep --sign "$SIGNING_IDENTITY" "$APP" >/dev/null
+codesign --verify --deep --strict "$APP"
 
 # Also install the freshly built app so the next build immediately updates
 # the copy used by macOS. Override with SKIP_INSTALL=1 when needed.

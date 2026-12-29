@@ -4,6 +4,22 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-29
+
+### English
+
+- Start or cancel a quick speed test from the Network card or Settings → Speed Test. Review the last 100 quick tests stored on this Mac, delete individual results or clear the history.
+- Compare servers using the median of five latency readings. If the selected server exceeds 300 ms on confirmation, the test checks the other available servers again before transferring data.
+- Sampling adapts to the connection. Each test uses up to 250 MB for download and 50 MB for upload, plus probes and protocol overhead. Tests start only on request and stop when you switch networks or enable privacy mode.
+- See steady download speed, sustained peak, upload speed, idle latency and jitter. A weighted score out of 100 summarizes the route to the selected server. Separate warnings flag unstable readings and high latency. If the download is still accelerating, the app shows the measured speed without estimating a bandwidth tier.
+
+### 中文
+
+- 在面板的网络卡片或「设置 → 网络测速」中开始或取消快速测速。最近 100 条快测记录仅保存在本机，支持逐条删除或一键清空。
+- 自动比较各节点 5 次延迟的中位数。正式传输前若所选节点的复测延迟超过 300 毫秒，会重新比较其他可用节点。
+- 根据网速调整采样时长。每次下载最多 250 MB，上传最多 50 MB，另计探测和协议开销。测速仅在手动开始后运行，切换网络或开启隐私模式会停止测速。
+- 查看稳态下载速度、持续峰值、上传速度、空闲延迟和抖动。百分制综合评分反映到所选节点的线路表现，高延迟和高抖动会单独提示。结束时下载速度仍明显上升，则显示实测速率，暂不估算带宽档位。
+
 ## [1.16.0] - 2026-12-29
 
 ### English

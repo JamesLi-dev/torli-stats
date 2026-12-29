@@ -1,5 +1,14 @@
 # Third-party notices
 
+## Blip measurement engine
+
+Torli Stats includes a modified subset of [Blip](https://github.com/picogeeks/blip)
+by Soumitri Pattnaik, Copyright (c) 2026, under the [MIT license](tools/blip-lite/LICENSE).
+The bundled helper uses native TLS, a fixed list of destinations, capped transfers and a
+versioned event protocol. The app includes the upstream notice in
+`Licenses/Blip-MIT.txt` and the selected MIT and Unicode notices for its locked
+Rust dependencies in `Licenses/Blip-dependencies.txt` under Contents/Resources.
+
 ## RunCatNeo runner artwork
 
 `Resources/runner-*.png` contains the running animations used by the Torli

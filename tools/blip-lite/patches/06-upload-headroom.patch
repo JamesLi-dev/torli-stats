@@ -1,0 +1,14 @@
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -1208,7 +1208,10 @@
+                 });
+                 shared_chunk_bytes
+                     .store(adaptive_upload_chunk_bytes(drain_mbps), Ordering::Relaxed);
+-                if !fixed_streams && remaining.load(Ordering::Relaxed) > 0 {
++                // Avoid starting another warmup with less than a second of
++                // unreserved payload. New streams cannot settle before the cap.
++                let headroom = remaining.load(Ordering::Relaxed) as f64;
++                if !fixed_streams && headroom > drain_mbps * 125_000.0 {
+                     let target = adaptive_target_streams(drain_mbps);
+                     if target > handles.len() {
+                         for _ in handles.len()..target {

@@ -1,0 +1,47 @@
+{
+  "repo": "picogeeks/blip",
+  "adopted": {
+    "tag": "v0.12.0",
+    "sha": "307e83fe41375f80ef41026023602f300e4c1fa8",
+    "checksum": "6c9ae0dc3b066f67adf83a918e970d1060c1f2038299225af8477f65aac9d919"
+  },
+  "checked": {
+    "tag": "v0.12.0",
+    "sha": "307e83fe41375f80ef41026023602f300e4c1fa8",
+    "checksum": "6c9ae0dc3b066f67adf83a918e970d1060c1f2038299225af8477f65aac9d919"
+  },
+  "generated": [
+    "src/engine.rs",
+    "src/bufferbloat.rs"
+  ],
+  "review": [
+    "Cargo.lock",
+    "Cargo.toml",
+    "LICENSE",
+    "src/cli.rs",
+    "src/constants.rs",
+    "src/main.rs",
+    "src/servers.rs",
+    "src/tests.rs",
+    "src/tls.rs"
+  ],
+  "files": {
+    "src/engine.rs": "03793a952634e43590790a88fba0a5623989d95484b91c55282c2130e1560fdf",
+    "src/bufferbloat.rs": "77b973fa9e5da8fefbae18bdab78692d5952bbee6b537ef4e1456385b52760a8",
+    "Cargo.toml": "566050103fed703ea89200699e3b96bc9b69449f3a06e7c8f15cd9fb9618f1c3",
+    "Cargo.lock": "9358f2f83195d750f847e4c2ee1566b603ad1f0cfc4b7d3468cc0ede81e95f44",
+    "LICENSE": "1af83de9d86d0c51a0db2443bf3b66cc3e8bb87f849b40b5ef019c37d53c24f6",
+    "src/main.rs": "c7f58cba24e318fc9043d2a99df4cd37be36729e29850657c096945b481fbffc",
+    "patches/01-trim.patch": "9c9caee3aa231a6201151a96af28947e8a97335fc32026bcef95f99f303402e0",
+    "patches/02-endpoints.patch": "2e72460f973d556766303ea9e49b61cda3cd59b169e62556d9e9682517ed91e8",
+    "patches/03-native-tls.patch": "77180e755b4e639239be6d5217bdc2bea0714bedc312ac093f5202729804615b",
+    "patches/04-transfer-budget.patch": "1372cb9c84aafba379f5185530672fa79ea643c31a27d60e25947ed0a80262ba",
+    "patches/05-quick-sampling.patch": "8f30e31455e8b36b6a1c7c150c24be57d300d302295c044a075368ced809d401",
+    "patches/06-upload-headroom.patch": "da66dac7a9c3e3f98e775716a9cce1961a0807fc22ed3583a9564f51f247159e",
+    "src/routing.rs": "fba1e49cefc9155221e3202b3b89f028de3dad4613a71f969e5f7269cca6232e",
+    "patches/07-quick-routing.patch": "3f7a0171bdad82028c5abdba5158453532b3548eb793b0e25983082399a23989",
+    "src/quick.rs": "18758fe056087d08f13bbdd1e3290f95c8122398a860ef63f665f1b39265e76d",
+    "patches/08-adaptive-quick.patch": "9dba6cc2d838f395ccb89fea0f8d9be34c688515e289f155b6978ad22481b671",
+    "patches/09-latency-selection.patch": "89c93549c4c9d076fd22f2afdf2974f98413eb1628c96e0ccc4ba5b5499bbcc7"
+  }
+}

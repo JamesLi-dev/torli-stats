@@ -1,0 +1,75 @@
+name: Review Blip releases
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency: blip-sync
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 25
+    outputs:
+      digest: ${{ steps.source.outputs.digest }}
+      sizes: ${{ steps.tests.outputs.sizes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.96.0 --profile minimal --component rustfmt
+      - id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUSTUP_TOOLCHAIN: 1.96.0
+        run: |
+          set -eo pipefail
+          python3 -B tools/blip-lite/scripts/test_sync.py
+          python3 -B tools/blip-lite/scripts/sync.py --check | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! git diff --quiet -- tools/blip-lite; then
+            echo "digest=$(git diff -- tools/blip-lite | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+      - id: tests
+        if: steps.source.outputs.digest != ''
+        env:
+          RUSTUP_TOOLCHAIN: 1.96.0
+        run: |
+          set -eo pipefail
+          python3 -B tools/blip-lite/scripts/verify.py --swift | tee "$RUNNER_TEMP/verify.txt"
+          echo "sizes=$(grep '^Release bytes:' "$RUNNER_TEMP/verify.txt")" >> "$GITHUB_OUTPUT"
+
+  propose:
+    needs: verify
+    if: needs.verify.outputs.digest != '' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.96.0 --profile minimal --component rustfmt
+      # Regenerate using trusted scripts. Never execute candidate code or downloaded artifacts here.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUSTUP_TOOLCHAIN: 1.96.0
+          EXPECTED: ${{ needs.verify.outputs.digest }}
+          SIZES: ${{ needs.verify.outputs.sizes }}
+        run: |
+          set -eo pipefail
+          branch=automation/blip-sync
+          body="$RUNNER_TEMP/report.md"
+          python3 -B tools/blip-lite/scripts/sync.py --check > "$body"
+          test "$(git diff -- tools/blip-lite | shasum -a 256 | cut -d' ' -f1)" = "$EXPECTED"
+          printf '\nLocked release, signature, local transfers, privacy checks and Swift protocol tests passed.\n%s\n' "$SIZES" >> "$body"
+          git switch -c "$branch"
+          git add tools/blip-lite/{upstream.json,src/engine.rs,src/bufferbloat.rs}
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -m 'chore: review Blip upstream changes'
+          git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch" || true
+          git push --force-with-lease origin "$branch"
+          if gh pr list --head "$branch" --state open --json number --jq '.[0].number' | grep -q '[0-9]'; then
+            gh pr edit "$branch" --body-file "$body"
+          else
+            gh pr create --base main --head "$branch" --title 'Review Blip upstream changes' --body-file "$body"
+          fi

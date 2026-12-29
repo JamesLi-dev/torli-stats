@@ -54,7 +54,8 @@ extension TorliAppDelegate {
         NoteStore.shared.flushAll() ? .terminateNow : .terminateCancel
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    @MainActor func applicationWillTerminate(_ notification: Notification) {
+        SpeedTestService.shared.shutdown()
         FeatureRegistry.shared.shutdown()
         HotKeys.shared.unregisterAll()
     }

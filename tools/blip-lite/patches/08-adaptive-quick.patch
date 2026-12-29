@@ -1,0 +1,240 @@
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -155,6 +155,8 @@
+     pub node: Node,
+     pub ping_ms: f64,
+     pub down_mbps: f64,
++    pub down_peak_mbps: Option<f64>,
++    pub down_ramping: bool,
+     pub up_mbps: Option<f64>,
+     pub down_min_mbps: Option<f64>,
+     pub down_max_mbps: Option<f64>,
+@@ -239,6 +241,12 @@
+             .build()
+     }
+ 
++    fn download_streams(opts: TestOptions) -> usize {
++        opts.streams
++            .unwrap_or(if opts.bufferbloat_mode { 2 } else { 4 })
++            .clamp(1, 16)
++    }
++
+     fn build_upload_agent() -> ureq::Agent {
+         crate::agent_builder()
+             .timeout_connect(Duration::from_secs(6))
+@@ -289,7 +297,7 @@
+             ..Default::default()
+         };
+         // Ranked mirrors already have a warm connection.
+-        if !matches!(node, Node::Tokyo | Node::Amsterdam) {
++        if opts.bufferbloat_mode || node == Node::Singapore {
+             node.ping(
+                 &agent,
+                 if opts.bufferbloat_mode {
+@@ -447,7 +455,7 @@
+             st.phase = TestPhase::Download;
+             st.live_loaded_lat_samples.clear();
+             st.live_loaded_bloat_ms = None;
+-            st.live_active_streams = opts.streams.unwrap_or(2);
++            st.live_active_streams = Self::download_streams(opts);
+             st.live_phase_mb = 0.0;
+             st.live_phase_remaining_secs = duration_secs as f64;
+             st.status = if opts.bufferbloat_mode {
+@@ -500,6 +508,11 @@
+         }
+ 
+         // Upload phase (skipped in download-only mode)
++        let duration_secs = if opts.bufferbloat_mode {
++            duration_secs
++        } else {
++            5
++        };
+         if self.is_cancelled() {
+             return Err(TestError::Cancelled);
+         }
+@@ -576,7 +589,16 @@
+                 None
+             };
+ 
+-            let up_res = self.run_upload_phase(opts, node, down_mbps, up_phase_t0, up_warmup_ms);
++            let up_res = self.run_upload_phase(
++                TestOptions {
++                    duration_secs,
++                    ..opts
++                },
++                node,
++                down_mbps,
++                up_phase_t0,
++                up_warmup_ms,
++            );
+             if let Some(ref p) = up_probe {
+                 p.signal_stop();
+             }
+@@ -643,6 +665,8 @@
+ 
+         Ok(TestResult {
+             node,
++            down_peak_mbps: down_phase.peak,
++            down_ramping: down_phase.ramp_ratio.is_some_and(|ratio| ratio > 1.4),
+             ping_ms,
+             down_mbps,
+             up_mbps: (!download_only).then_some(up_mbps),
+@@ -696,7 +720,7 @@
+         let duration = Duration::from_secs(opts.duration_secs.clamp(2, 60));
+         let max_bytes = opts.max_down_bytes.max(1_000_000);
+ 
+-        let initial_streams = opts.streams.unwrap_or(2).clamp(1, 16);
++        let initial_streams = Self::download_streams(opts);
+ 
+         let total_bytes = Arc::new(AtomicU64::new(0));
+         let down_chunk_bytes = Arc::new(AtomicU64::new(50_000_000));
+@@ -716,7 +740,9 @@
+             let err_slot = first_err.clone();
+             active.fetch_add(1, Ordering::Relaxed);
+             handles.push(std::thread::spawn(move || {
+-                let ag = SpeedTestRunner::build_agent(6);
++                // Limit time without progress. A healthy slow transfer can span
++                // the entire sampling window, including the extension to 8 s.
++                let ag = SpeedTestRunner::build_agent(if opts.bufferbloat_mode { 6 } else { 4 });
+                 let mut buf = vec![0u8; 1_048_576];
+ 
+                 while !stop.load(Ordering::Relaxed) && !runner.is_cancelled() {
+@@ -740,11 +766,6 @@
+                     }
+ 
+                     let req = node.download(&ag, request_bytes);
+-                    let req = if opts.bufferbloat_mode {
+-                        req
+-                    } else {
+-                        req.timeout(Duration::from_secs(4))
+-                    };
+                     match req.call() {
+                         Ok(resp) if node.valid_download(&resp, request_bytes) => {
+                             let mut reader = resp.into_reader().take(request_bytes);
+@@ -816,7 +837,7 @@
+             spawn_worker(&mut handles);
+         }
+ 
+-        // Wait briefly for first payload byte (up to 8s) so handshake isn't counted.
++        // Bound connection setup separately from active sampling.
+         let wait_t0 = Instant::now();
+         while !first_byte.load(Ordering::Relaxed) {
+             if self.is_cancelled() {
+@@ -826,6 +847,11 @@
+                 }
+                 return Err(TestError::Cancelled);
+             }
++            if !opts.bufferbloat_mode && wait_t0.elapsed() >= Duration::from_secs(4) {
++                stop_flag.store(true, Ordering::Relaxed);
++                join_with_grace(&active_workers, handles, 350);
++                return Err(TestError::Other("Download did not start".into()));
++            }
+             if active_workers.load(Ordering::Relaxed) == 0
+                 || wait_t0.elapsed() >= Duration::from_secs(8)
+             {
+@@ -840,8 +866,7 @@
+         let mut last_tick = phase_t0;
+         let mut last_bytes: u64 = start_bytes;
+         let mut slices: Vec<(f64, f64)> = Vec::new();
+-        // Quick runs only have 50 MB. Keep five 100 ms slices after startup
+-        // on a 500 Mbps link, but never extend a run to fill the window.
++        let mut samples = crate::quick::Samples::default();
+         let mut warmup_secs: f64 = if opts.bufferbloat_mode { 1.2 } else { 0.25 };
+         shared_warmup_ms.store((warmup_secs * 1000.0) as u64, Ordering::Relaxed);
+         let mut scale_stage: u8 = if opts.streams.is_some() { 2 } else { 0 };
+@@ -887,6 +912,9 @@
+ 
+             slices.push((elapsed_secs, inst_mbps));
+             self.push_live_sample(false, inst_mbps);
++            if !opts.bufferbloat_mode {
++                samples.push(elapsed_secs, cur_bytes);
++            }
+ 
+             let active_so_far = cur_bytes.saturating_sub(start_bytes);
+             let live_mbps = compute_steady_state_mbps_with_warmup(
+@@ -924,14 +952,21 @@
+                         spawn_worker(&mut handles);
+                     }
+                     // Give newly spawned streams time for TCP+TLS+slow-start before steady window.
+-                    warmup_secs = (elapsed_secs + 1.0)
+-                        .min(duration.as_secs_f64() * 0.45)
+-                        .max(1.2);
++                    warmup_secs = if opts.bufferbloat_mode {
++                        (elapsed_secs + 1.0)
++                            .min(duration.as_secs_f64() * 0.45)
++                            .max(1.2)
++                    } else {
++                        elapsed_secs + 0.4
++                    };
+                     shared_warmup_ms.store((warmup_secs * 1000.0) as u64, Ordering::Relaxed);
+                 }
+             } else if scale_stage == 1 && elapsed_secs >= 1.6 {
+                 scale_stage = 2;
+-                if duration >= Duration::from_secs(6) {
++                if duration >= Duration::from_secs(6)
++                    && (opts.bufferbloat_mode
++                        || remaining.load(Ordering::Relaxed) as f64 > live_mbps * 125_000.0 * 1.5)
++                {
+                     let target = adaptive_target_streams(live_mbps).min(auto_max_streams);
+                     if target > handles.len() {
+                         for _ in handles.len()..target {
+@@ -944,6 +979,7 @@
+             }
+ 
+             if elapsed >= duration
++                || (!opts.bufferbloat_mode && elapsed_secs >= 5.0 && samples.stable(warmup_secs))
+                 || cur_bytes >= max_bytes
+                 || active_workers.load(Ordering::Relaxed) == 0
+             {
+@@ -992,6 +1028,7 @@
+         };
+         Ok(PhaseTransferResult {
+             mbps: down_mbps,
++            peak: samples.peak(warmup_secs).filter(|peak| *peak >= down_mbps),
+             min_mbps,
+             max_mbps,
+             actual_mb: actual_down_mb,
+@@ -1161,6 +1198,7 @@
+         let mut warmup_target_secs: f64 = if opts.bufferbloat_mode { 1.2 } else { 0.25 };
+         shared_warmup_ms.store((warmup_target_secs * 1000.0) as u64, Ordering::Relaxed);
+         let mut warmup_mark: Option<(f64, u64)> = None;
++        let mut samples = crate::quick::Samples::default();
+         let fixed_streams = opts.streams.is_some();
+         let mut scale_stage: u8 = 0;
+ 
+@@ -1218,6 +1256,9 @@
+             let frac = (elapsed_secs / duration.as_secs_f64()).min(1.0);
+             let rem_secs = (duration.as_secs_f64() - elapsed_secs).max(0.0);
+             let cur_acked = acked_bytes.load(Ordering::Relaxed);
++            if !opts.bufferbloat_mode {
++                samples.push(elapsed_secs, cur_acked);
++            }
+             let live_up_bytes = if cur_acked > 0 { cur_acked } else { cur_bytes };
+             {
+                 let mut st = self.state.lock().unwrap();
+@@ -1319,6 +1360,9 @@
+             }
+ 
+             if elapsed >= duration
++                || (!opts.bufferbloat_mode
++                    && elapsed_secs >= 3.0
++                    && samples.stable(warmup_target_secs))
+                 || cur_bytes >= max_bytes
+                 || active_workers.load(Ordering::Relaxed) == 0
+             {
+@@ -1391,6 +1435,7 @@
+             };
+         Ok(PhaseTransferResult {
+             mbps: up_mbps,
++            peak: None,
+             min_mbps,
+             max_mbps,
+             actual_mb: actual_up_mb,
+@@ -1404,6 +1449,7 @@
+ 
+ #[derive(Default)]
+ struct PhaseTransferResult {
++    peak: Option<f64>,
+     mbps: f64,
+     min_mbps: Option<f64>,
+     max_mbps: Option<f64>,

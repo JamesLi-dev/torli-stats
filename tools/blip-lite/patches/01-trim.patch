@@ -1,0 +1,1834 @@
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -33,7 +33,6 @@
+     pub streams: Option<usize>,
+     pub max_down_bytes: u64,
+     pub max_up_bytes: u64,
+-    pub explicit_max_bytes: bool,
+     pub download_only: bool,
+     pub bufferbloat_mode: bool,
+     pub plan_down_mbps: Option<f64>,
+@@ -47,7 +46,6 @@
+             streams: None,
+             max_down_bytes: 1_000_000_000,
+             max_up_bytes: 500_000_000,
+-            explicit_max_bytes: false,
+             download_only: false,
+             bufferbloat_mode: false,
+             plan_down_mbps: None,
+@@ -73,7 +71,6 @@
+     Download,
+     Upload,
+     Done,
+-    Error,
+ }
+ 
+ impl TestPhase {
+@@ -84,7 +81,6 @@
+             TestPhase::Download => "download",
+             TestPhase::Upload => "upload",
+             TestPhase::Done => "done",
+-            TestPhase::Error => "error",
+         }
+     }
+ }
+@@ -114,31 +110,6 @@
+     pub live_phase_remaining_secs: f64,
+     pub live_ping_done: usize,
+     pub live_ping_total: usize,
+-
+-    pub isp: String,
+-    pub asn: String,
+-    pub location: String,
+-    pub user_country: String,
+-    pub ip: String,
+-    pub ipv4: String,
+-    pub ipv6: String,
+-    pub public_isp: String,
+-    pub public_asn: String,
+-    pub public_location: String,
+-    pub public_ip: String,
+-    pub public_ipv4: String,
+-    pub public_ipv6: String,
+-    pub active_local_scope: bool,
+-    pub colo_code: String,
+-    pub colo_display: String,
+-    pub cf_colo_code: String,
+-    pub cf_colo_display: String,
+-    pub edge_server: String,
+-    pub tls_version: String,
+-    pub iface_summary: String,
+-    pub iface_type: String,
+-    pub vpn_name: String,
+-    pub lan_ip: String,
+ }
+ 
+ impl Default for RunnerState {
+@@ -146,7 +117,7 @@
+         Self {
+             phase: TestPhase::Idle,
+             progress: 0.0,
+-            status: "Ready — Press [r] to run speed test".to_string(),
++            status: "Ready".to_string(),
+             ping_val: "--".to_string(),
+             jitter_val: "--".to_string(),
+             loss_val: "--".to_string(),
+@@ -167,38 +138,14 @@
+             live_phase_remaining_secs: 0.0,
+             live_ping_done: 0,
+             live_ping_total: 16,
+-            isp: "Detecting ISP...".to_string(),
+-            asn: String::new(),
+-            location: "Detecting location...".to_string(),
+-            user_country: String::new(),
+-            ip: "...".to_string(),
+-            ipv4: String::new(),
+-            ipv6: String::new(),
+-            public_isp: String::new(),
+-            public_asn: String::new(),
+-            public_location: String::new(),
+-            public_ip: String::new(),
+-            public_ipv4: String::new(),
+-            public_ipv6: String::new(),
+-            active_local_scope: false,
+-            colo_code: "--".to_string(),
+-            colo_display: "Detecting...".to_string(),
+-            cf_colo_code: "--".to_string(),
+-            cf_colo_display: "Detecting...".to_string(),
+-            edge_server: "speed.cloudflare.com (Anycast)".to_string(),
+-            tls_version: "TLS 1.3".to_string(),
+-            iface_summary: "Detecting...".to_string(),
+-            iface_type: "Unknown".to_string(),
+-            vpn_name: String::new(),
+-            lan_ip: "...".to_string(),
+-        }
+-    }
+-}
+-
+-#[derive(Debug, Clone, Default)]
++        }
++    }
++}
++
++#[derive(Debug, Clone, Default, Serialize)]
+ pub struct PhaseTimings {
+     pub ping_http_ms: u64,
+-    pub icmp_ms: u64,
++    pub loss_probe_ms: u64,
+     pub down_ms: u64,
+     pub up_ms: u64,
+     pub down_elapsed_s: f64,
+@@ -207,11 +154,11 @@
+     pub up_steady_secs: f64,
+ }
+ 
+-#[derive(Debug, Clone)]
++#[derive(Debug, Clone, Serialize)]
+ pub struct TestResult {
+     pub ping_ms: f64,
+     pub down_mbps: f64,
+-    pub up_mbps: f64,
++    pub up_mbps: Option<f64>,
+     pub down_min_mbps: Option<f64>,
+     pub down_max_mbps: Option<f64>,
+     pub up_min_mbps: Option<f64>,
+@@ -229,15 +176,11 @@
+     pub up_latency_ms: Option<f64>,
+     pub down_latency_stats: Option<LoadedLatencyStats>,
+     pub up_latency_stats: Option<LoadedLatencyStats>,
+-    pub gateway: Option<GatewayReport>,
+     pub saturation: SaturationReport,
+     pub down_streams: Option<usize>,
+     pub up_streams: Option<usize>,
+-    pub server_id: String,
+-    pub upload_server: Option<String>,
+     pub download_only: bool,
+     pub upload_skipped_reason: Option<String>,
+-    pub auto_stretched_cap_mb: Option<u64>,
+     pub timings: PhaseTimings,
+ }
+ 
+@@ -279,10 +222,6 @@
+ 
+     pub fn cancel(&self) {
+         self.cancel_flag.store(true, Ordering::Relaxed);
+-    }
+-
+-    pub fn reset_cancel(&self) {
+-        self.cancel_flag.store(false, Ordering::Relaxed);
+     }
+ 
+     pub fn is_cancelled(&self) -> bool {
+@@ -1031,15 +970,6 @@
+             st.progress = 0.30;
+         }
+ 
+-        // Gateway baseline ping (bufferbloat mode only; multi-ping median avoids Wi-Fi wakeup skew)
+-        let gw_ip = if opts.bufferbloat_mode {
+-            detect_default_gateway()
+-        } else {
+-            None
+-        };
+-        let gw_idle_ms = gw_ip
+-            .as_deref()
+-            .and_then(|ip| measure_gateway_idle_ms(ip, &self.cancel_flag));
+         if self.is_cancelled() {
+             return Err(TestError::Cancelled);
+         }
+@@ -1066,7 +996,6 @@
+         let down_phase_t0 = Arc::new(Mutex::new(None));
+         let down_warmup_ms = Arc::new(AtomicU64::new(1200));
+         let down_probe = LoadedLatencyProbe::start(
+-            server,
+             self.clone(),
+             true,
+             probe_interval_ms,
+@@ -1084,25 +1013,13 @@
+         } else {
+             None
+         };
+-        let gw_down_probe = gw_ip.as_deref().map(|ip| {
+-            GatewayProbe::start(
+-                ip,
+-                self.clone(),
+-                down_phase_t0.clone(),
+-                down_warmup_ms.clone(),
+-            )
+-        });
+-        let down_res = self.run_download_phase(server, opts, down_phase_t0, down_warmup_ms);
++        let down_res = self.run_download_phase(opts, down_phase_t0, down_warmup_ms);
+         down_probe.signal_stop();
+         if let Some(ref p) = down_loss_probe {
+             p.signal_stop();
+         }
+-        if let Some(ref p) = gw_down_probe {
+-            p.signal_stop();
+-        }
+         let down_latency_stats = down_probe.stop_and_stats();
+         let down_loss_pct = down_loss_probe.and_then(|p| p.stop_and_loss());
+-        let gw_down_ms = gw_down_probe.and_then(|p| p.stop_and_median());
+         let down_latency_ms = down_latency_stats.as_ref().map(|s| s.median_ms);
+         let down_ms = down_t0.elapsed().as_millis() as u64;
+         let down_phase = down_res?;
+@@ -1113,14 +1030,12 @@
+             st.down_latency_val = format!("{ms:.1}");
+         }
+ 
+-        // Upload phase (skipped cleanly in --download-only mode or when a static HTTP URL has no upload endpoint)
++        // Upload phase (skipped in download-only mode)
+         if self.is_cancelled() {
+             return Err(TestError::Cancelled);
+         }
+         let skip_upload_reason = if opts.download_only {
+             Some("download-only (--download-only)".to_string())
+-        } else if server.is_download_only() {
+-            Some("static HTTP endpoint has no upload URL (pass --up-url to enable)".to_string())
+         } else {
+             None
+         };
+@@ -1134,13 +1049,10 @@
+             up_latency_ms,
+             up_latency_stats,
+             up_loss_pct,
+-            gw_up_ms,
+             up_ms,
+             up_active_secs,
+             up_steady_secs,
+             up_ramp_ratio,
+-            up_stretched_cap_mb,
+-            effective_up_url,
+         ) = if skip_upload_reason.is_some() {
+             {
+                 let mut st = self.state.lock().unwrap();
+@@ -1149,21 +1061,7 @@
+                 st.phase = TestPhase::Done;
+             }
+             (
+-                0.0,
+-                None,
+-                None,
+-                0.0,
+-                None,
+-                None,
+-                None,
+-                None,
+-                None,
+-                0,
+-                0.0,
+-                0.0,
+-                None,
+-                None,
+-                String::new(),
++                0.0, None, None, 0.0, None, None, None, None, 0, 0.0, 0.0, None,
+             )
+         } else {
+             {
+@@ -1187,7 +1085,6 @@
+             let up_phase_t0 = Arc::new(Mutex::new(None));
+             let up_warmup_ms = Arc::new(AtomicU64::new(1200));
+             let up_probe = LoadedLatencyProbe::start(
+-                server,
+                 self.clone(),
+                 false,
+                 probe_interval_ms,
+@@ -1205,42 +1102,14 @@
+             } else {
+                 None
+             };
+-            let gw_up_probe = gw_ip.as_deref().map(|ip| {
+-                GatewayProbe::start(ip, self.clone(), up_phase_t0.clone(), up_warmup_ms.clone())
+-            });
+-            let mut eff_up_url = server.up_url.clone();
+-            let up_res = match self.run_upload_phase(
+-                server,
+-                opts,
+-                down_mbps,
+-                up_phase_t0.clone(),
+-                up_warmup_ms.clone(),
+-            ) {
+-                Ok(ok) => Ok(ok),
+-                Err(TestError::Cancelled) => Err(TestError::Cancelled),
+-                Err(e)
+-                    if server.provider == ProviderKind::StaticHttp
+-                        && server.up_url.contains("speed.cloudflare.com")
+-                        && (matches!(e, TestError::Permission(_))
+-                            || e.to_string().contains("403")) =>
+-                {
+-                    let mut fb_srv = server.clone();
+-                    fb_srv.up_url = "https://postman-echo.com/post".to_string();
+-                    eff_up_url = fb_srv.up_url.clone();
+-                    self.run_upload_phase(&fb_srv, opts, down_mbps, up_phase_t0, up_warmup_ms)
+-                }
+-                Err(e) => Err(e),
+-            };
++
++            let up_res = self.run_upload_phase(opts, down_mbps, up_phase_t0, up_warmup_ms);
+             up_probe.signal_stop();
+             if let Some(ref p) = up_loss_probe {
+                 p.signal_stop();
+             }
+-            if let Some(ref p) = gw_up_probe {
+-                p.signal_stop();
+-            }
+             let up_latency_stats = up_probe.stop_and_stats();
+             let up_loss_pct = up_loss_probe.and_then(|p| p.stop_and_loss());
+-            let gw_up_ms = gw_up_probe.and_then(|p| p.stop_and_median());
+             let up_latency_ms = up_latency_stats.as_ref().map(|s| s.median_ms);
+             let up_ms = up_t0.elapsed().as_millis() as u64;
+             let up_phase = up_res?;
+@@ -1257,47 +1126,11 @@
+                 up_latency_ms,
+                 up_latency_stats,
+                 up_loss_pct,
+-                gw_up_ms,
+                 up_ms,
+                 up_phase.active_secs,
+                 up_phase.steady_secs,
+                 up_phase.ramp_ratio,
+-                up_phase.auto_stretched_cap_mb,
+-                eff_up_url,
+             )
+-        };
+-
+-        let gateway = if let Some(ip) = gw_ip {
+-            let is_wifi = self
+-                .state
+-                .lock()
+-                .unwrap()
+-                .iface_type
+-                .eq_ignore_ascii_case("wi-fi");
+-            let score = compute_blip_score(
+-                ping_ms,
+-                down_latency_ms,
+-                up_latency_ms,
+-                down_latency_stats.as_ref().map(|s| s.p95_ms),
+-                up_latency_stats.as_ref().map(|s| s.p95_ms),
+-            );
+-            let diagnosis = diagnose_bufferbloat_directional(
+-                gw_idle_ms,
+-                gw_down_ms,
+-                gw_up_ms,
+-                score.as_ref().and_then(|b| b.down_bloat_ms),
+-                score.as_ref().and_then(|b| b.up_bloat_ms),
+-                is_wifi,
+-            );
+-            Some(GatewayReport {
+-                ip,
+-                idle_ms: gw_idle_ms.map(|v| (v * 10.0).round() / 10.0),
+-                down_ms: gw_down_ms.map(|v| (v * 10.0).round() / 10.0),
+-                up_ms: gw_up_ms.map(|v| (v * 10.0).round() / 10.0),
+-                diagnosis,
+-            })
+-        } else {
+-            None
+         };
+ 
+         let download_only = skip_upload_reason.is_some();
+@@ -1324,28 +1157,10 @@
+             saturation
+         };
+ 
+-        let upload_server = if effective_up_url.is_empty() {
+-            None
+-        } else {
+-            let dh = extract_ping_host(&server.down_url);
+-            let uh = extract_ping_host(&effective_up_url);
+-            if dh != uh {
+-                uh
+-            } else {
+-                None
+-            }
+-        };
+-        let auto_stretched_cap_mb = match (down_phase.auto_stretched_cap_mb, up_stretched_cap_mb) {
+-            (Some(a), Some(b)) => Some(a.max(b)),
+-            (Some(a), None) => Some(a),
+-            (None, Some(b)) => Some(b),
+-            (None, None) => None,
+-        };
+-
+         Ok(TestResult {
+             ping_ms,
+             down_mbps,
+-            up_mbps,
++            up_mbps: (!download_only).then_some(up_mbps),
+             down_min_mbps: down_phase.min_mbps,
+             down_max_mbps: down_phase.max_mbps,
+             up_min_mbps,
+@@ -1363,18 +1178,14 @@
+             up_latency_ms,
+             down_latency_stats,
+             up_latency_stats,
+-            gateway,
+             saturation,
+             down_streams: Some(down_streams),
+             up_streams,
+-            server_id: server.id.clone(),
+-            upload_server,
+             download_only,
+             upload_skipped_reason: skip_upload_reason,
+-            auto_stretched_cap_mb,
+             timings: PhaseTimings {
+                 ping_http_ms,
+-                icmp_ms,
++                loss_probe_ms,
+                 down_ms,
+                 up_ms,
+                 down_elapsed_s: (down_phase.active_secs * 100.0).round() / 100.0,
+@@ -2226,36 +2037,6 @@
+     }
+ }
+ 
+-/// Parse `--plan` speed specification (`DOWN` or `DOWN/UP` in Mbps, e.g. `300` or `300/100`).
+-pub fn parse_plan_speeds(raw: &str) -> Result<(f64, Option<f64>), String> {
+-    let trimmed = raw.trim();
+-    if trimmed.is_empty() {
+-        return Err("plan speed cannot be empty (expected DOWN or DOWN/UP in Mbps)".to_string());
+-    }
+-    let parse_one = |s: &str, label: &str| -> Result<f64, String> {
+-        let v = s
+-            .trim()
+-            .parse::<f64>()
+-            .map_err(|_| format!("invalid {label} plan speed '{s}' (expected Mbps number)"))?;
+-        if !v.is_finite() || !(0.5..=100_000.0).contains(&v) {
+-            return Err(format!(
+-                "{label} plan speed must be between 0.5 and 100000 Mbps"
+-            ));
+-        }
+-        Ok(v)
+-    };
+-    if let Some((d, u)) = trimmed.split_once('/') {
+-        if u.contains('/') {
+-            return Err(
+-                "plan speeds must be DOWN or DOWN/UP in Mbps (e.g., 300 or 300/100)".to_string(),
+-            );
+-        }
+-        Ok((parse_one(d, "download")?, Some(parse_one(u, "upload")?)))
+-    } else {
+-        Ok((parse_one(trimmed, "download")?, None))
+-    }
+-}
+-
+ /// Compute the ratio between the final 25% median throughput and the earlier 75% steady-state
+ /// median throughput. Values noticeably above 1.40 indicate TCP was still ramping up and had
+ /// not yet settled onto a saturated plateau.
+@@ -2397,10 +2178,7 @@
+ /// download phase. Slow/moderate links (`<500 Mbps`) stay at `2` streams / `128 KB` chunks;
+ /// multi-gigabit links start at `4` streams / `512 KB–1 MB` to avoid HTTP/1.1 per-chunk RTT
+ /// throttling during early ramp while remaining safe for asymmetric cable (`1000/20 Mbps`).
+-pub fn initial_upload_hint(down_mbps: f64, is_postman: bool) -> (usize, u64) {
+-    if is_postman {
+-        return (1, 65_536);
+-    }
++pub fn initial_upload_hint(down_mbps: f64) -> (usize, u64) {
+     if down_mbps >= 2000.0 {
+         (4, 1_000_000)
+     } else if down_mbps >= 500.0 {
+@@ -2413,10 +2191,7 @@
+ /// Choose adaptive HTTP POST chunk size (bytes) based on observed upload throughput
+ /// targeting ~0.4–0.8s per chunk per stream so parallel workers yield dense, evenly
+ /// interleaved server ACKs (`HTTP 200 OK`) without convoy waves or RTT stalls.
+-pub fn adaptive_upload_chunk_bytes(mbps: f64, is_postman: bool) -> u64 {
+-    if is_postman {
+-        return 65_536;
+-    }
++pub fn adaptive_upload_chunk_bytes(mbps: f64) -> u64 {
+     if mbps >= 3000.0 {
+         24_000_000
+     } else if mbps >= 1500.0 {
+@@ -2706,17 +2481,6 @@
+     Some(((lo * 100.0).round() / 100.0, (hi * 100.0).round() / 100.0))
+ }
+ 
+-/// Extract Cloudflare edge IATA code and display string from a `cf-ray` header.
+-pub fn parse_cf_ray_colo(header: &str) -> Option<(String, String)> {
+-    let suffix = header.trim().rsplit('-').next()?.trim();
+-    if suffix.len() == 3 && suffix.chars().all(|c| c.is_ascii_alphabetic()) {
+-        let code = suffix.to_uppercase();
+-        Some(parse_colo_info(Some(&serde_json::Value::String(code))))
+-    } else {
+-        None
+-    }
+-}
+-
+ pub(crate) struct UploadStreamReader {
+     total: u64,
+     sent: u64,
+@@ -2769,557 +2533,6 @@
+     }
+ }
+ 
+-fn is_vpn_iface(name: &str) -> bool {
+-    let low = name.to_lowercase();
+-    VPN_PREFIXES.iter().any(|p| low.starts_with(p))
+-}
+-
+-fn classify_physical_iface(iface: &str) -> (String, String) {
+-    if iface.is_empty() {
+-        return ("Default Route".to_string(), "Network".to_string());
+-    }
+-    let low = iface.to_lowercase();
+-    if cfg!(target_os = "linux") {
+-        let wireless_path = format!("/sys/class/net/{iface}/wireless");
+-        if Path::new(&wireless_path).exists() || low.starts_with("wl") {
+-            return (format!("Wi-Fi ({iface})"), "Wi-Fi".to_string());
+-        }
+-    }
+-    if cfg!(target_os = "macos") {
+-        let mut iface_type = if iface == "en0" {
+-            "Wi-Fi".to_string()
+-        } else if iface.starts_with("en") {
+-            "Ethernet".to_string()
+-        } else {
+-            "Network".to_string()
+-        };
+-        if let Ok(out) = Command::new("networksetup")
+-            .arg("-listallhardwareports")
+-            .output()
+-        {
+-            if out.status.success() {
+-                let text = String::from_utf8_lossy(&out.stdout);
+-                let lines: Vec<&str> = text.lines().collect();
+-                for window in lines.windows(2) {
+-                    if let Some(port) = window[0].strip_prefix("Hardware Port:") {
+-                        if let Some(dev) = window[1].strip_prefix("Device:") {
+-                            if dev.trim() == iface {
+-                                let p = port.trim();
+-                                iface_type = if p.contains("Wi-Fi") {
+-                                    "Wi-Fi".to_string()
+-                                } else if p.contains("Ethernet") || p.contains("LAN") {
+-                                    "Ethernet".to_string()
+-                                } else {
+-                                    p.to_string()
+-                                };
+-                                break;
+-                            }
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-        return (format!("{iface_type} ({iface})"), iface_type);
+-    }
+-    if low.starts_with("en") || low.starts_with("eth") {
+-        return (format!("Ethernet ({iface})"), "Ethernet".to_string());
+-    }
+-    if low.starts_with("wwan") || low.starts_with("rmnet") || low.starts_with("usb") {
+-        return (format!("Cellular ({iface})"), "Cellular".to_string());
+-    }
+-    (iface.to_string(), "Network".to_string())
+-}
+-
+-pub fn detect_local_interface() -> (String, String, String, String) {
+-    let mut lan_ip = "Unavailable".to_string();
+-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+-        if sock.connect("1.1.1.1:80").is_ok() {
+-            if let Ok(addr) = sock.local_addr() {
+-                lan_ip = addr.ip().to_string();
+-            }
+-        }
+-    }
+-
+-    let mut default_iface = String::new();
+-    let mut physical_fallback = String::new();
+-    let mut active_tunnels: Vec<String> = Vec::new();
+-
+-    if cfg!(target_os = "linux") {
+-        if let Ok(content) = std::fs::read_to_string("/proc/net/route") {
+-            let mut best_default: Option<(u32, String)> = None;
+-            let mut best_phys: Option<(u32, String)> = None;
+-            for line in content.lines().skip(1) {
+-                let parts: Vec<&str> = line.split_whitespace().collect();
+-                if parts.len() >= 4 && parts[1] == "00000000" {
+-                    if let Ok(flags) = u32::from_str_radix(parts[3], 16) {
+-                        if flags & 2 != 0 {
+-                            let cand = parts[0];
+-                            let metric = parts
+-                                .get(6)
+-                                .and_then(|m| m.parse::<u32>().ok())
+-                                .unwrap_or(u32::MAX);
+-                            if best_default.as_ref().is_none_or(|(m, _)| metric < *m) {
+-                                best_default = Some((metric, cand.to_string()));
+-                            }
+-                            if !is_vpn_iface(cand)
+-                                && best_phys.as_ref().is_none_or(|(m, _)| metric < *m)
+-                            {
+-                                best_phys = Some((metric, cand.to_string()));
+-                            }
+-                        }
+-                    }
+-                }
+-            }
+-            if let Some((_, iface)) = best_default {
+-                default_iface = iface;
+-            }
+-            if let Some((_, iface)) = best_phys {
+-                physical_fallback = iface;
+-            }
+-        }
+-        if default_iface.is_empty() {
+-            if let Ok(out) = Command::new("ip")
+-                .args(["route", "get", "1.1.1.1"])
+-                .output()
+-            {
+-                let text = String::from_utf8_lossy(&out.stdout);
+-                let words: Vec<&str> = text.split_whitespace().collect();
+-                for w in words.windows(2) {
+-                    if w[0] == "dev" {
+-                        default_iface = w[1].to_string();
+-                        break;
+-                    }
+-                }
+-            }
+-        }
+-        if let Ok(entries) = std::fs::read_dir("/sys/class/net") {
+-            let mut names: Vec<String> = entries
+-                .flatten()
+-                .filter_map(|e| e.file_name().into_string().ok())
+-                .collect();
+-            names.sort();
+-            let linux_ipv4_ifaces = Command::new("ip")
+-                .args(["-4", "-o", "addr", "show"])
+-                .output()
+-                .ok()
+-                .map(|out| parse_linux_ip_addr_ipv4(&String::from_utf8_lossy(&out.stdout)))
+-                .unwrap_or_default();
+-            for net_if in names {
+-                if net_if == "lo" {
+-                    continue;
+-                }
+-                let state_path = format!("/sys/class/net/{net_if}/operstate");
+-                let state = std::fs::read_to_string(state_path)
+-                    .map(|s| s.trim().to_string())
+-                    .unwrap_or_else(|_| "unknown".to_string());
+-                if is_vpn_iface(&net_if) {
+-                    if (state == "up" || state == "unknown") && linux_ipv4_ifaces.contains(&net_if)
+-                    {
+-                        active_tunnels.push(net_if);
+-                    }
+-                } else if physical_fallback.is_empty() && state == "up" {
+-                    physical_fallback = net_if;
+-                }
+-            }
+-        }
+-    } else if cfg!(target_os = "macos") {
+-        if let Ok(out) = Command::new("route")
+-            .args(["-n", "get", "1.1.1.1"])
+-            .output()
+-        {
+-            let text = String::from_utf8_lossy(&out.stdout);
+-            for line in text.lines() {
+-                if let Some(rest) = line.trim().strip_prefix("interface:") {
+-                    default_iface = rest.trim().to_string();
+-                    break;
+-                }
+-            }
+-        }
+-        if let Ok(out) = Command::new("ifconfig").output() {
+-            let text = String::from_utf8_lossy(&out.stdout);
+-            let mut cur_if = String::new();
+-            for line in text.lines() {
+-                if !line.is_empty() && !line.starts_with(char::is_whitespace) {
+-                    if let Some((name, _)) = line.split_once(':') {
+-                        cur_if = name.to_string();
+-                    }
+-                } else if !cur_if.is_empty() {
+-                    if let Some(ip) = extract_ifconfig_inet_ipv4(line) {
+-                        if is_routable_tunnel_ipv4(&ip) {
+-                            if is_vpn_iface(&cur_if) {
+-                                if !active_tunnels.contains(&cur_if) {
+-                                    active_tunnels.push(cur_if.clone());
+-                                }
+-                            } else if physical_fallback.is_empty() && cur_if.starts_with("en") {
+-                                physical_fallback = cur_if.clone();
+-                            }
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-    } else if cfg!(target_os = "windows") {
+-        if let Ok(out) = Command::new("netsh")
+-            .args(["interface", "show", "interface"])
+-            .output()
+-        {
+-            let text = String::from_utf8_lossy(&out.stdout);
+-            let (win_iface, win_vpn) = parse_windows_netsh_interfaces(&text);
+-            if !win_iface.is_empty() {
+-                physical_fallback = win_iface.clone();
+-                default_iface = win_iface;
+-            }
+-            if let Some(vpn) = win_vpn {
+-                let has_ipv4 = Command::new("netsh")
+-                    .args(["interface", "ipv4", "show", "addresses"])
+-                    .output()
+-                    .ok()
+-                    .map(|addr_out| {
+-                        parse_windows_netsh_ipv4_ifaces(&String::from_utf8_lossy(&addr_out.stdout))
+-                    })
+-                    .is_some_and(|set| set.iter().any(|name| name.eq_ignore_ascii_case(&vpn)));
+-                if has_ipv4 {
+-                    active_tunnels.push(vpn);
+-                }
+-            }
+-        }
+-    }
+-
+-    let mut vpn_name = String::new();
+-    let mut phys_iface = default_iface.clone();
+-    if is_vpn_iface(&default_iface) {
+-        vpn_name = default_iface;
+-        phys_iface = physical_fallback;
+-    } else if !active_tunnels.is_empty() {
+-        vpn_name = active_tunnels[0].clone();
+-    }
+-
+-    let (iface_summary, iface_type) = if cfg!(target_os = "windows") && !phys_iface.is_empty() {
+-        classify_windows_iface(&phys_iface)
+-    } else if !phys_iface.is_empty() {
+-        classify_physical_iface(&phys_iface)
+-    } else if !vpn_name.is_empty() {
+-        ("Tunnel Route".to_string(), "Tunnel".to_string())
+-    } else {
+-        ("Default Route".to_string(), "Network".to_string())
+-    };
+-
+-    (iface_summary, iface_type, vpn_name, lan_ip)
+-}
+-
+-/// Detect local RFC 1918 LAN IPv4 and optional Tailscale/VPN CGNAT (`100.64.0.0/10`) IPv4
+-/// for ready-to-copy client connection hints when `blip --serve` binds to `0.0.0.0`.
+-pub fn detect_serve_advertised_ips() -> (Option<String>, Option<String>) {
+-    let mut lan_ip: Option<String> = None;
+-    let mut tailscale_ip: Option<String> = None;
+-
+-    for probe in ["1.1.1.1:80", "10.255.255.255:80"] {
+-        if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+-            if sock.connect(probe).is_ok() {
+-                if let Ok(addr) = sock.local_addr() {
+-                    if let IpAddr::V4(v4) = addr.ip() {
+-                        if v4.is_private() {
+-                            lan_ip = Some(v4.to_string());
+-                            break;
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    let iface_addrs: Vec<(String, std::net::Ipv4Addr)> = if cfg!(target_os = "linux") {
+-        Command::new("ip")
+-            .args(["-4", "-o", "addr", "show"])
+-            .output()
+-            .ok()
+-            .map(|out| parse_linux_ip_addr_entries(&String::from_utf8_lossy(&out.stdout)))
+-            .unwrap_or_default()
+-    } else if cfg!(target_os = "macos") {
+-        Command::new("ifconfig")
+-            .output()
+-            .ok()
+-            .map(|out| parse_macos_ifconfig_ipv4_entries(&String::from_utf8_lossy(&out.stdout)))
+-            .unwrap_or_default()
+-    } else if cfg!(target_os = "windows") {
+-        Command::new("netsh")
+-            .args(["interface", "ipv4", "show", "addresses"])
+-            .output()
+-            .ok()
+-            .map(|out| parse_windows_netsh_ipv4_entries(&String::from_utf8_lossy(&out.stdout)))
+-            .unwrap_or_default()
+-    } else {
+-        Vec::new()
+-    };
+-
+-    for (iface, ip) in iface_addrs {
+-        let is_vpn = is_vpn_iface(&iface) || is_windows_vpn_name(&iface);
+-        if is_vpn && is_cgnat_ipv4(ip) && tailscale_ip.is_none() {
+-            tailscale_ip = Some(ip.to_string());
+-        } else if !is_vpn && ip.is_private() && lan_ip.is_none() {
+-            lan_ip = Some(ip.to_string());
+-        }
+-    }
+-
+-    (lan_ip, tailscale_ip)
+-}
+-
+-pub(crate) fn parse_linux_ip_addr_entries(output: &str) -> Vec<(String, std::net::Ipv4Addr)> {
+-    let mut out = Vec::new();
+-    for line in output.lines() {
+-        let parts: Vec<&str> = line.split_whitespace().collect();
+-        if parts.len() < 4 || parts[2] != "inet" {
+-            continue;
+-        }
+-        let iface = parts[1].split('@').next().unwrap_or(parts[1]);
+-        let ip_str = parts[3].split('/').next().unwrap_or(parts[3]);
+-        if let Ok(ip) = ip_str.parse::<std::net::Ipv4Addr>() {
+-            out.push((iface.to_string(), ip));
+-        }
+-    }
+-    out
+-}
+-
+-pub(crate) fn parse_macos_ifconfig_ipv4_entries(output: &str) -> Vec<(String, std::net::Ipv4Addr)> {
+-    let mut out = Vec::new();
+-    let mut cur_if = String::new();
+-    for line in output.lines() {
+-        if !line.is_empty() && !line.starts_with(char::is_whitespace) {
+-            if let Some((name, _)) = line.split_once(':') {
+-                cur_if = name.to_string();
+-            }
+-        } else if !cur_if.is_empty() {
+-            if let Some(ip_str) = extract_ifconfig_inet_ipv4(line) {
+-                if let Ok(ip) = ip_str.parse::<std::net::Ipv4Addr>() {
+-                    out.push((cur_if.clone(), ip));
+-                }
+-            }
+-        }
+-    }
+-    out
+-}
+-
+-pub(crate) fn parse_windows_netsh_ipv4_entries(output: &str) -> Vec<(String, std::net::Ipv4Addr)> {
+-    let mut out = Vec::new();
+-    let mut cur_iface: Option<String> = None;
+-    for line in output.lines() {
+-        let trimmed = line.trim();
+-        if trimmed.is_empty() {
+-            continue;
+-        }
+-        if !line.starts_with(char::is_whitespace) {
+-            cur_iface = trimmed
+-                .find('"')
+-                .and_then(|start| {
+-                    let rest = &trimmed[start + 1..];
+-                    rest.find('"').map(|end| rest[..end].to_string())
+-                })
+-                .filter(|name| !name.is_empty());
+-            continue;
+-        }
+-        let Some(ref iface) = cur_iface else {
+-            continue;
+-        };
+-        let Some((key, val)) = trimmed.split_once(':') else {
+-            continue;
+-        };
+-        let low_key = key.to_lowercase();
+-        let is_ip_field = low_key.contains("ip")
+-            && !low_key.contains("subnet")
+-            && !low_key.contains("prefix")
+-            && !low_key.contains("mask")
+-            && !low_key.contains("gateway")
+-            && !low_key.contains("dns")
+-            && !low_key.contains("wins");
+-        if !is_ip_field {
+-            continue;
+-        }
+-        let val_trimmed = val.trim();
+-        if val_trimmed.contains('/') {
+-            continue;
+-        }
+-        let ip_str = val_trimmed.split_whitespace().next().unwrap_or("");
+-        if let Ok(ip) = ip_str.parse::<std::net::Ipv4Addr>() {
+-            out.push((iface.clone(), ip));
+-        }
+-    }
+-    out
+-}
+-
+-/// True when `raw` is a valid IPv4 address that is not loopback (`127.0.0.0/8`),
+-/// link-local / APIPA (`169.254.0.0/16`), or unspecified (`0.0.0.0`).
+-pub(crate) fn is_routable_tunnel_ipv4(raw: &str) -> bool {
+-    let Ok(ip) = raw.trim().parse::<std::net::Ipv4Addr>() else {
+-        return false;
+-    };
+-    !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified()
+-}
+-
+-/// Parse interface names that have a routable IPv4 address from `ip -4 -o addr show`.
+-pub(crate) fn parse_linux_ip_addr_ipv4(output: &str) -> std::collections::HashSet<String> {
+-    let mut active = std::collections::HashSet::new();
+-    for line in output.lines() {
+-        let parts: Vec<&str> = line.split_whitespace().collect();
+-        if parts.len() < 4 || parts[2] != "inet" {
+-            continue;
+-        }
+-        let iface = parts[1].split('@').next().unwrap_or(parts[1]);
+-        let ip = parts[3].split('/').next().unwrap_or(parts[3]);
+-        if is_routable_tunnel_ipv4(ip) {
+-            active.insert(iface.to_string());
+-        }
+-    }
+-    active
+-}
+-
+-/// Extract the IPv4 address from a macOS `ifconfig` `inet ...` line.
+-pub(crate) fn extract_ifconfig_inet_ipv4(line: &str) -> Option<String> {
+-    let trimmed = line.trim();
+-    let rest = trimmed.strip_prefix("inet ")?;
+-    let ip = rest.split_whitespace().next()?;
+-    if ip.parse::<std::net::Ipv4Addr>().is_ok() {
+-        Some(ip.to_string())
+-    } else {
+-        None
+-    }
+-}
+-
+-/// Parse interface names that have a routable IPv4 address from
+-/// `netsh interface ipv4 show addresses` output on Windows (English and localized).
+-pub(crate) fn parse_windows_netsh_ipv4_ifaces(output: &str) -> std::collections::HashSet<String> {
+-    let mut active = std::collections::HashSet::new();
+-    let mut cur_iface: Option<String> = None;
+-
+-    for line in output.lines() {
+-        let trimmed = line.trim();
+-        if trimmed.is_empty() {
+-            continue;
+-        }
+-        if !line.starts_with(char::is_whitespace) {
+-            cur_iface = trimmed
+-                .find('"')
+-                .and_then(|start| {
+-                    let rest = &trimmed[start + 1..];
+-                    rest.find('"').map(|end| rest[..end].to_string())
+-                })
+-                .filter(|name| !name.is_empty());
+-            continue;
+-        }
+-        let Some(ref iface) = cur_iface else {
+-            continue;
+-        };
+-        let Some((key, val)) = trimmed.split_once(':') else {
+-            continue;
+-        };
+-        let low_key = key.to_lowercase();
+-        let is_ip_field = low_key.contains("ip")
+-            && !low_key.contains("subnet")
+-            && !low_key.contains("prefix")
+-            && !low_key.contains("mask")
+-            && !low_key.contains("gateway")
+-            && !low_key.contains("dns")
+-            && !low_key.contains("wins");
+-        if !is_ip_field {
+-            continue;
+-        }
+-        let val_trimmed = val.trim();
+-        if val_trimmed.contains('/') {
+-            continue;
+-        }
+-        let ip = val_trimmed.split_whitespace().next().unwrap_or("");
+-        if is_routable_tunnel_ipv4(ip) {
+-            active.insert(iface.clone());
+-        }
+-    }
+-    active
+-}
+-
+-fn is_windows_vpn_name(name: &str) -> bool {
+-    let low = name.to_lowercase();
+-    [
+-        "wireguard",
+-        "wintun",
+-        "tap",
+-        "tun",
+-        "tailscale",
+-        "vpn",
+-        "proton",
+-        "nord",
+-        "mullvad",
+-        "zerotier",
+-        "warp",
+-        "cloudflare",
+-        "openvpn",
+-    ]
+-    .iter()
+-    .any(|k| low.contains(k))
+-}
+-
+-/// Parse connected physical adapter and optional active VPN adapter from
+-/// `netsh interface show interface` output on Windows.
+-pub fn parse_windows_netsh_interfaces(output: &str) -> (String, Option<String>) {
+-    let mut wifi = String::new();
+-    let mut eth = String::new();
+-    let mut other = String::new();
+-    let mut vpn: Option<String> = None;
+-
+-    for line in output.lines() {
+-        let trimmed = line.trim();
+-        if trimmed.is_empty() || trimmed.starts_with("Admin State") || trimmed.starts_with("---") {
+-            continue;
+-        }
+-        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+-        if cols.len() < 4 {
+-            continue;
+-        }
+-        let state = cols[1].to_lowercase();
+-        if state != "connected" {
+-            continue;
+-        }
+-        // Interface name can contain spaces (e.g., "Wi-Fi", "Ethernet 2", "Local Area Connection").
+-        let name = cols[3..].join(" ");
+-        if is_windows_vpn_name(&name) {
+-            if vpn.is_none() {
+-                vpn = Some(name);
+-            }
+-            continue;
+-        }
+-        let low = name.to_lowercase();
+-        if (low.contains("wi-fi") || low.contains("wifi") || low.contains("wireless"))
+-            && wifi.is_empty()
+-        {
+-            wifi = name;
+-        } else if (low.contains("ethernet") || low.contains("lan")) && eth.is_empty() {
+-            eth = name;
+-        } else if other.is_empty() {
+-            other = name;
+-        }
+-    }
+-
+-    let phys = if !eth.is_empty() {
+-        eth
+-    } else if !wifi.is_empty() {
+-        wifi
+-    } else {
+-        other
+-    };
+-    (phys, vpn)
+-}
+-
+-/// Classify a Windows network adapter name into `(display_summary, media_type)`.
+-pub fn classify_windows_iface(name: &str) -> (String, String) {
+-    let low = name.to_lowercase();
+-    if low.contains("wi-fi") || low.contains("wifi") || low.contains("wireless") {
+-        (format!("Wi-Fi ({name})"), "Wi-Fi".to_string())
+-    } else if low.contains("ethernet") || low.contains("lan") {
+-        (format!("Ethernet ({name})"), "Ethernet".to_string())
+-    } else if low.contains("cellular") || low.contains("mobile") || low.contains("lte") {
+-        (format!("Cellular ({name})"), "Cellular".to_string())
+-    } else {
+-        (name.to_string(), "Network".to_string())
+-    }
+-}
+-
+ /// Compute (median_ms, min_ms, max_ms, jitter_ms, loss_pct) from ordered successful RTTs
+ /// and the count of failed/timed-out probes. Returns `None` if no probes succeeded.
+ pub fn compute_latency_stats(samples: &[f64], failed: usize) -> Option<(f64, f64, f64, f64, f64)> {
+@@ -3340,166 +2553,6 @@
+     let min = sorted[0];
+     let max = sorted[sorted.len() - 1];
+     Some((median, min, max, jitter, loss_pct))
+-}
+-
+-/// Extract a bare hostname/IP suitable for `ping` from a host string or URL.
+-pub fn extract_ping_host(host_or_url: &str) -> Option<String> {
+-    let s = host_or_url.trim();
+-    if s.is_empty() {
+-        return None;
+-    }
+-    let s = s
+-        .strip_prefix("https://")
+-        .or_else(|| s.strip_prefix("http://"))
+-        .unwrap_or(s);
+-    let authority = s.split('/').next().unwrap_or(s);
+-    if authority.contains('@') {
+-        return None;
+-    }
+-    let host = if authority.starts_with('[') {
+-        authority
+-            .split(']')
+-            .next()
+-            .map(|h| h.trim_start_matches('['))
+-            .unwrap_or(authority)
+-    } else {
+-        authority.split(':').next().unwrap_or(authority)
+-    };
+-    let host = host.trim();
+-    if host.is_empty()
+-        || host.len() > 253
+-        || host.starts_with('-')
+-        || host.ends_with('-')
+-        || !host
+-            .chars()
+-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':')
+-    {
+-        return None;
+-    }
+-    Some(host.to_string())
+-}
+-
+-/// Parse packet loss percentage from standard macOS, Linux, FreeBSD, or Windows `ping` output
+-/// (including non-English Windows locales such as German, French, Spanish, Japanese, Chinese).
+-pub fn parse_icmp_packet_loss(output: &str) -> Option<f64> {
+-    for line in output.lines() {
+-        let low = line.to_lowercase();
+-        // Unix (macOS / Linux / FreeBSD, run under LC_ALL=C): "... 10.0% packet loss"
+-        if let Some(idx) = low.find("% packet loss") {
+-            let prefix = &low[..idx];
+-            let token = prefix
+-                .split(|c: char| c.is_whitespace() || c == ',')
+-                .next_back()?
+-                .trim();
+-            if let Ok(val) = token.parse::<f64>() {
+-                if val.is_finite() && (0.0..=100.0).contains(&val) {
+-                    return Some(val);
+-                }
+-            }
+-        }
+-        // Windows (all locales):
+-        //   EN: "Packets: Sent = 10, Received = 9, Lost = 1 (10% loss),"
+-        //   DE: "Pakete: Gesendet = 10, Empfangen = 9, Verloren = 1 (10% Verlust),"
+-        //   FR: "Paquets : envoyés = 10, reçus = 9, perdus = 1 (perte 10%),"
+-        //   JA: "パケット数: 送信 = 10、受信 = 9、損失 = 1 (10% の損失)、"
+-        //   ZH: "数据包: 已发送 = 10，已接收 = 9，丢失 = 1 (10% 丢失)，"
+-        if line.matches('=').count() >= 3 {
+-            if let Some(open) = line.rfind('(') {
+-                if let Some(close_rel) = line[open + 1..].find(')') {
+-                    let inside = &line[open + 1..open + 1 + close_rel];
+-                    if let Some(pct_idx) = inside.find('%') {
+-                        let before = inside[..pct_idx].trim_end();
+-                        let num_start = before
+-                            .char_indices()
+-                            .rev()
+-                            .find(|&(_, c)| !(c.is_ascii_digit() || c == '.'))
+-                            .map(|(i, c)| i + c.len_utf8())
+-                            .unwrap_or(0);
+-                        if let Ok(val) = before[num_start..].parse::<f64>() {
+-                            if val.is_finite() && (0.0..=100.0).contains(&val) {
+-                                return Some(val);
+-                            }
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-        // English Windows fallback if only a partial snippet is passed without `Sent = ...`
+-        if let Some(idx) = low.find("% loss)") {
+-            let prefix = &low[..idx];
+-            let token = prefix
+-                .split(|c: char| c.is_whitespace() || c == '(')
+-                .next_back()?
+-                .trim();
+-            if let Ok(val) = token.parse::<f64>() {
+-                if val.is_finite() && (0.0..=100.0).contains(&val) {
+-                    return Some(val);
+-                }
+-            }
+-        }
+-    }
+-    None
+-}
+-
+-fn run_command_cancellable(
+-    cmd: &mut Command,
+-    cancel: &AtomicBool,
+-    stop: Option<&AtomicBool>,
+-) -> Option<(String, String)> {
+-    let mut child = cmd
+-        .stdin(Stdio::null())
+-        .stdout(Stdio::piped())
+-        .stderr(Stdio::piped())
+-        .spawn()
+-        .ok()?;
+-    loop {
+-        if cancel.load(Ordering::Relaxed) || stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+-            let _ = child.kill();
+-            let _ = child.wait();
+-            return None;
+-        }
+-        match child.try_wait() {
+-            Ok(Some(_)) => {
+-                let out = child.wait_with_output().ok()?;
+-                return Some((
+-                    String::from_utf8_lossy(&out.stdout).into_owned(),
+-                    String::from_utf8_lossy(&out.stderr).into_owned(),
+-                ));
+-            }
+-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+-            Err(_) => {
+-                let _ = child.kill();
+-                let _ = child.wait();
+-                return None;
+-            }
+-        }
+-    }
+-}
+-
+-fn is_safe_ping_target(host: &str) -> bool {
+-    !host.is_empty()
+-        && host.len() <= 253
+-        && !host.starts_with('-')
+-        && !host.starts_with('/')
+-        && host
+-            .chars()
+-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':' || c == '%')
+-}
+-
+-#[cfg(not(target_os = "windows"))]
+-fn run_unix_icmp_ping(host: &str, count: u32, interval: &str, cancel: &AtomicBool) -> Option<f64> {
+-    let count_str = count.to_string();
+-    let wait_val = if cfg!(target_os = "macos") || cfg!(target_os = "freebsd") {
+-        "1000"
+-    } else {
+-        "1"
+-    };
+-    let mut cmd = Command::new("ping");
+-    cmd.env("LC_ALL", "C").args([
+-        "-n", "-c", &count_str, "-i", interval, "-W", wait_val, "--", host,
+-    ]);
+-    let (stdout, stderr) = run_command_cancellable(&mut cmd, cancel, None)?;
+-    parse_icmp_packet_loss(&stdout).or_else(|| parse_icmp_packet_loss(&stderr))
+ }
+ 
+ fn next_stun_salt() -> u32 {
+@@ -3834,138 +2887,6 @@
+         Some(((sent - recv) as f64 / sent as f64) * 100.0)
+     }
+ }
+-
+-#[cfg(target_os = "windows")]
+-mod win_icmp {
+-    use std::ffi::c_void;
+-    use std::net::{IpAddr, ToSocketAddrs};
+-    use std::sync::atomic::{AtomicBool, Ordering};
+-    use std::time::{Duration, Instant};
+-
+-    const INVALID_HANDLE_VALUE: *mut c_void = !0usize as *mut c_void;
+-
+-    #[link(name = "iphlpapi")]
+-    extern "system" {
+-        fn IcmpCreateFile() -> *mut c_void;
+-        fn IcmpCloseHandle(icmp_handle: *mut c_void) -> i32;
+-        fn IcmpSendEcho(
+-            icmp_handle: *mut c_void,
+-            destination_address: u32,
+-            request_data: *const c_void,
+-            request_size: u16,
+-            request_options: *const c_void,
+-            reply_buffer: *mut c_void,
+-            reply_size: u32,
+-            timeout: u32,
+-        ) -> u32;
+-    }
+-
+-    /// Native Windows ICMP Echo prober using Win32 `IcmpSendEcho` (zero privileges,
+-    /// zero dependencies, ~20 pps for 1-2% packet-loss precision instead of `ping.exe`'s 1 pps).
+-    pub fn measure_loss(host: &str, count: u32, cancel: &AtomicBool) -> Option<f64> {
+-        let ipv4 = (host, 0u16)
+-            .to_socket_addrs()
+-            .ok()?
+-            .find_map(|sa| match sa.ip() {
+-                IpAddr::V4(v4) => Some(v4),
+-                IpAddr::V6(_) => None,
+-            })?;
+-        let dest_addr = u32::from_ne_bytes(ipv4.octets());
+-        // SAFETY: `IcmpCreateFile` takes no parameters and returns INVALID_HANDLE_VALUE on error.
+-        let handle = unsafe { IcmpCreateFile() };
+-        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+-            return None;
+-        }
+-
+-        let payload = [b'b'; 32];
+-        // Holds ICMP_ECHO_REPLY (28/40B) + payload (32B) + ICMP error (8B) with generous headroom.
+-        let mut reply_buf = [0u8; 256];
+-        let mut sent: u32 = 0;
+-        let mut received: u32 = 0;
+-
+-        for i in 0..count {
+-            if cancel.load(Ordering::Relaxed) {
+-                break;
+-            }
+-            let t0 = Instant::now();
+-            // SAFETY: `handle` is valid; `payload` and `reply_buf` are valid buffers with exact lengths.
+-            let replies = unsafe {
+-                IcmpSendEcho(
+-                    handle,
+-                    dest_addr,
+-                    payload.as_ptr() as *const c_void,
+-                    payload.len() as u16,
+-                    std::ptr::null(),
+-                    reply_buf.as_mut_ptr() as *mut c_void,
+-                    reply_buf.len() as u32,
+-                    1000,
+-                )
+-            };
+-            sent += 1;
+-            if replies > 0 {
+-                // `Status` sits at byte offset 4 in both 32-bit and 64-bit ICMP_ECHO_REPLY (0 = IP_SUCCESS).
+-                let status =
+-                    u32::from_ne_bytes([reply_buf[4], reply_buf[5], reply_buf[6], reply_buf[7]]);
+-                if status == 0 {
+-                    received += 1;
+-                }
+-            }
+-            if i + 1 < count {
+-                let elapsed = t0.elapsed().as_millis() as u64;
+-                let rem = 50u64.saturating_sub(elapsed);
+-                if rem > 0 && !cancel.load(Ordering::Relaxed) {
+-                    std::thread::sleep(Duration::from_millis(rem));
+-                }
+-            }
+-        }
+-
+-        // SAFETY: `handle` was created by `IcmpCreateFile` and is closed once here.
+-        unsafe {
+-            IcmpCloseHandle(handle);
+-        }
+-
+-        if cancel.load(Ordering::Relaxed) || sent == 0 {
+-            return None;
+-        }
+-        Some(((sent - received) as f64 / sent as f64) * 100.0)
+-    }
+-}
+-
+-fn measure_icmp_loss(host: &str, count: u32, cancel: &AtomicBool) -> Option<f64> {
+-    if !is_safe_ping_target(host) {
+-        return None;
+-    }
+-    #[cfg(target_os = "windows")]
+-    {
+-        if let Some(loss) = win_icmp::measure_loss(host, count, cancel) {
+-            return Some(loss);
+-        }
+-        if cancel.load(Ordering::Relaxed) {
+-            return None;
+-        }
+-        // Fallback to `ping.exe` (e.g., IPv6-only target); cap count since Windows ping is 1 pps.
+-        let fallback_count = if count >= 100 { 15 } else { 8 };
+-        let count_str = fallback_count.to_string();
+-        let mut cmd = Command::new("ping");
+-        cmd.args(["-n", &count_str, "-w", "1000", host]);
+-        let (stdout, stderr) = run_command_cancellable(&mut cmd, cancel, None)?;
+-        parse_icmp_packet_loss(&stdout).or_else(|| parse_icmp_packet_loss(&stderr))
+-    }
+-    #[cfg(not(target_os = "windows"))]
+-    {
+-        // Prefer 0.1s interval on Unix for 1-2% loss resolution (50/100 probes); automatically
+-        // fall back to 0.2s on older Linux iputils installations that disallow < 0.2s for non-root.
+-        if let Some(loss) = run_unix_icmp_ping(host, count, "0.1", cancel) {
+-            return Some(loss);
+-        }
+-        if cancel.load(Ordering::Relaxed) {
+-            return None;
+-        }
+-        let fallback_count = (count / 2).clamp(20, 40);
+-        run_unix_icmp_ping(host, fallback_count, "0.2", cancel)
+-    }
+-}
+-
+ /// Fixed-cadence overlapped loaded-latency prober.
+ ///
+ /// Uses a pool of 6 pre-warmed keep-alive HTTP workers dispatched on a strict wall-clock
+--- a/src/bufferbloat.rs
++++ b/src/bufferbloat.rs
+@@ -112,55 +112,6 @@
+     })
+ }
+ 
+-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+-#[serde(rename_all = "lowercase")]
+-pub enum Rating {
+-    Good,
+-    Fair,
+-    Poor,
+-}
+-
+-impl Rating {
+-    pub fn label(self) -> &'static str {
+-        match self {
+-            Rating::Good => "Good",
+-            Rating::Fair => "Fair",
+-            Rating::Poor => "Poor",
+-        }
+-    }
+-
+-    pub fn dot(self, unicode: bool) -> &'static str {
+-        if unicode {
+-            match self {
+-                Rating::Good => "●",
+-                Rating::Fair => "◐",
+-                Rating::Poor => "○",
+-            }
+-        } else {
+-            match self {
+-                Rating::Good => "+",
+-                Rating::Fair => "~",
+-                Rating::Poor => "x",
+-            }
+-        }
+-    }
+-}
+-
+-#[derive(Debug, Clone, Serialize)]
+-pub struct AppRating {
+-    pub label: &'static str,
+-    pub rating: Rating,
+-    pub reason: Option<String>,
+-}
+-
+-#[derive(Debug, Clone, Serialize)]
+-pub struct SuitabilityReport {
+-    pub web_streaming: AppRating,
+-    pub calls: AppRating,
+-    pub gaming: AppRating,
+-    pub remote_shell: AppRating,
+-}
+-
+ #[derive(Debug, Clone, Serialize)]
+ pub struct BlipScore {
+     pub grade: &'static str,
+@@ -174,7 +125,10 @@
+ 
+ pub fn grade_for_bloat(bloat_ms: f64) -> (&'static str, &'static str) {
+     if bloat_ms < 5.0 {
+-        ("A+", "Rock-solid under load — virtually zero queueing delay")
++        (
++            "A+",
++            "Rock-solid under load — virtually zero queueing delay",
++        )
+     } else if bloat_ms < 30.0 {
+         ("A", "Excellent — smooth gaming, calls, and remote work")
+     } else if bloat_ms < 60.0 {
+@@ -237,7 +191,6 @@
+         summary,
+     })
+ }
+-
+ fn grade_rank(grade: &str) -> u8 {
+     match grade {
+         "A+" => 0,
+@@ -248,396 +201,3 @@
+         _ => 5,
+     }
+ }
+-
+-/// Evaluate transparent, rule-based suitability ratings for common workloads.
+-#[allow(clippy::too_many_arguments)]
+-pub fn compute_suitability(
+-    down_mbps: f64,
+-    up_mbps: f64,
+-    idle_ms: f64,
+-    down_bloat_ms: Option<f64>,
+-    up_bloat_ms: Option<f64>,
+-    p95_bloat_ms: Option<f64>,
+-    jitter_ms: Option<f64>,
+-    loss_pct: Option<f64>,
+-) -> SuitabilityReport {
+-    let has_bloat = down_bloat_ms.is_some() || up_bloat_ms.is_some();
+-    let bloat = match (down_bloat_ms, up_bloat_ms) {
+-        (Some(d), Some(u)) => d.max(u),
+-        (Some(d), None) => d,
+-        (None, Some(u)) => u,
+-        (None, None) => 0.0,
+-    };
+-    let bloat_dir = match (down_bloat_ms, up_bloat_ms) {
+-        (Some(d), Some(u)) if u > d => "up bloat",
+-        (Some(_), _) => "down bloat",
+-        (None, Some(_)) => "up bloat",
+-        (None, None) => "bloat",
+-    };
+-    let p95_bloat = p95_bloat_ms.unwrap_or(bloat);
+-    let jitter = jitter_ms.unwrap_or(0.0);
+-    let loss = loss_pct.unwrap_or(0.0);
+-    let unmeasured_reason = || (!has_bloat).then(|| "bloat n/a".to_string());
+-
+-    // Web & 4K Streaming
+-    let web_streaming = if down_mbps >= 25.0 && loss <= 1.0 {
+-        AppRating {
+-            label: "Web/4K",
+-            rating: Rating::Good,
+-            reason: None,
+-        }
+-    } else if down_mbps >= 10.0 && loss <= 3.0 {
+-        let reason = if down_mbps < 25.0 {
+-            format!("down {down_mbps:.1} Mbps")
+-        } else {
+-            format!("loss {loss:.1}%")
+-        };
+-        AppRating {
+-            label: "Web/4K",
+-            rating: Rating::Fair,
+-            reason: Some(reason),
+-        }
+-    } else {
+-        let reason = if down_mbps < 10.0 {
+-            format!("down {down_mbps:.1} Mbps")
+-        } else {
+-            format!("loss {loss:.1}%")
+-        };
+-        AppRating {
+-            label: "Web/4K",
+-            rating: Rating::Poor,
+-            reason: Some(reason),
+-        }
+-    };
+-
+-    // Voice & Video Calls
+-    let calls = if down_mbps >= 5.0
+-        && up_mbps >= 3.0
+-        && idle_ms < 150.0
+-        && bloat < 60.0
+-        && jitter < 25.0
+-        && loss < 1.0
+-    {
+-        AppRating {
+-            label: "Calls",
+-            rating: Rating::Good,
+-            reason: unmeasured_reason(),
+-        }
+-    } else if down_mbps >= 2.0
+-        && up_mbps >= 1.0
+-        && idle_ms < 250.0
+-        && bloat < 150.0
+-        && jitter < 50.0
+-        && loss < 2.5
+-    {
+-        let reason = if bloat >= 60.0 {
+-            format!("{bloat_dir} +{bloat:.0} ms")
+-        } else if idle_ms >= 150.0 {
+-            format!("idle {idle_ms:.0} ms")
+-        } else if jitter >= 25.0 {
+-            format!("jitter {jitter:.1} ms")
+-        } else if loss >= 1.0 {
+-            format!("loss {loss:.1}%")
+-        } else if up_mbps < 3.0 {
+-            format!("up {up_mbps:.1} Mbps")
+-        } else {
+-            format!("down {down_mbps:.1} Mbps")
+-        };
+-        AppRating {
+-            label: "Calls",
+-            rating: Rating::Fair,
+-            reason: Some(reason),
+-        }
+-    } else {
+-        let reason = if bloat >= 150.0 {
+-            format!("{bloat_dir} +{bloat:.0} ms")
+-        } else if idle_ms >= 250.0 {
+-            format!("idle {idle_ms:.0} ms")
+-        } else if loss >= 2.5 {
+-            format!("loss {loss:.1}%")
+-        } else if jitter >= 50.0 {
+-            format!("jitter {jitter:.1} ms")
+-        } else if up_mbps < 1.0 {
+-            format!("up {up_mbps:.1} Mbps")
+-        } else {
+-            format!("down {down_mbps:.1} Mbps")
+-        };
+-        AppRating {
+-            label: "Calls",
+-            rating: Rating::Poor,
+-            reason: Some(reason),
+-        }
+-    };
+-
+-    // Low-Latency Gaming
+-    let gaming = if down_mbps >= 5.0
+-        && up_mbps >= 1.0
+-        && idle_ms < 50.0
+-        && bloat < 30.0
+-        && p95_bloat < 60.0
+-        && jitter < 15.0
+-        && loss == 0.0
+-    {
+-        AppRating {
+-            label: "Gaming",
+-            rating: Rating::Good,
+-            reason: unmeasured_reason(),
+-        }
+-    } else if down_mbps >= 2.0
+-        && up_mbps >= 0.5
+-        && idle_ms < 90.0
+-        && bloat < 60.0
+-        && p95_bloat < 120.0
+-        && jitter < 30.0
+-        && loss < 1.0
+-    {
+-        let reason = if bloat >= 30.0 {
+-            format!("{bloat_dir} +{bloat:.0} ms")
+-        } else if p95_bloat >= 60.0 {
+-            format!("p95 +{p95_bloat:.0} ms")
+-        } else if idle_ms >= 50.0 {
+-            format!("idle {idle_ms:.0} ms")
+-        } else if jitter >= 15.0 {
+-            format!("jitter {jitter:.1} ms")
+-        } else if loss > 0.0 {
+-            format!("loss {loss:.1}%")
+-        } else if up_mbps < 1.0 {
+-            format!("up {up_mbps:.1} Mbps")
+-        } else {
+-            format!("down {down_mbps:.1} Mbps")
+-        };
+-        AppRating {
+-            label: "Gaming",
+-            rating: Rating::Fair,
+-            reason: Some(reason),
+-        }
+-    } else {
+-        let reason = if bloat >= 60.0 {
+-            format!("{bloat_dir} +{bloat:.0} ms")
+-        } else if p95_bloat >= 120.0 {
+-            format!("p95 +{p95_bloat:.0} ms")
+-        } else if idle_ms >= 90.0 {
+-            format!("idle {idle_ms:.0} ms")
+-        } else if loss >= 1.0 {
+-            format!("loss {loss:.1}%")
+-        } else if jitter >= 30.0 {
+-            format!("jitter {jitter:.1} ms")
+-        } else if up_mbps < 0.5 {
+-            format!("up {up_mbps:.1} Mbps")
+-        } else {
+-            format!("down {down_mbps:.1} Mbps")
+-        };
+-        AppRating {
+-            label: "Gaming",
+-            rating: Rating::Poor,
+-            reason: Some(reason),
+-        }
+-    };
+-
+-    // SSH / RDP / VNC
+-    let remote_shell = if idle_ms < 100.0
+-        && bloat < 30.0
+-        && p95_bloat < 60.0
+-        && jitter < 20.0
+-        && loss < 0.5
+-    {
+-        AppRating {
+-            label: "SSH/RDP",
+-            rating: Rating::Good,
+-            reason: unmeasured_reason(),
+-        }
+-    } else if idle_ms < 200.0
+-        && bloat < 80.0
+-        && p95_bloat < 150.0
+-        && jitter < 40.0
+-        && loss < 1.5
+-    {
+-        let reason = if p95_bloat >= 60.0 {
+-            format!("p95 +{p95_bloat:.0} ms")
+-        } else if bloat >= 30.0 {
+-            format!("{bloat_dir} +{bloat:.0} ms")
+-        } else if idle_ms >= 100.0 {
+-            format!("idle {idle_ms:.0} ms")
+-        } else if jitter >= 20.0 {
+-            format!("jitter {jitter:.1} ms")
+-        } else {
+-            format!("loss {loss:.1}%")
+-        };
+-        AppRating {
+-            label: "SSH/RDP",
+-            rating: Rating::Fair,
+-            reason: Some(reason),
+-        }
+-    } else {
+-        let reason = if p95_bloat >= 150.0 {
+-            format!("p95 +{p95_bloat:.0} ms")
+-        } else if bloat >= 80.0 {
+-            format!("{bloat_dir} +{bloat:.0} ms")
+-        } else if idle_ms >= 200.0 {
+-            format!("idle {idle_ms:.0} ms")
+-        } else if loss >= 1.5 {
+-            format!("loss {loss:.1}%")
+-        } else {
+-            format!("jitter {jitter:.1} ms")
+-        };
+-        AppRating {
+-            label: "SSH/RDP",
+-            rating: Rating::Poor,
+-            reason: Some(reason),
+-        }
+-    };
+-
+-    SuitabilityReport {
+-        web_streaming,
+-        calls,
+-        gaming,
+-        remote_shell,
+-    }
+-}
+-
+-#[derive(Debug, Clone, Serialize)]
+-pub struct GatewayReport {
+-    pub ip: String,
+-    pub idle_ms: Option<f64>,
+-    pub down_ms: Option<f64>,
+-    pub up_ms: Option<f64>,
+-    pub diagnosis: String,
+-}
+-
+-fn classify_gateway_vs_upstream(
+-    inet_bloat: f64,
+-    gw_bloat: Option<f64>,
+-    is_wifi: bool,
+-) -> String {
+-    if inet_bloat < 30.0 {
+-        return "Clean — neither your router nor ISP added lag under load".to_string();
+-    }
+-    let Some(gb) = gw_bloat else {
+-        return "Router didn't reply to ping — can't tell local vs. ISP".to_string();
+-    };
+-    let upstream = (inet_bloat - gb).max(0.0);
+-    if gb >= 30.0 && (upstream < 30.0 || gb / inet_bloat >= 0.70) {
+-        if is_wifi {
+-            format!("Likely local — Wi-Fi/router (+{gb:.0} ms); ISP looks fine, try Ethernet")
+-        } else {
+-            format!("Likely local — router queue (+{gb:.0} ms); ISP looks fine, try SQM")
+-        }
+-    } else if gb < 15.0 {
+-        format!(
+-            "Likely upstream — ISP/modem lag (+{upstream:.0} ms); router stayed fast (+{gb:.0} ms)"
+-        )
+-    } else {
+-        format!("Mixed — router (+{gb:.0} ms) and ISP (+{upstream:.0} ms) both added lag")
+-    }
+-}
+-
+-/// Direction-aware bufferbloat attribution comparing the dominant bloated direction
+-/// against the gateway's added latency in that same direction.
+-pub fn diagnose_bufferbloat_directional(
+-    gw_idle_ms: Option<f64>,
+-    gw_down_ms: Option<f64>,
+-    gw_up_ms: Option<f64>,
+-    inet_down_bloat_ms: Option<f64>,
+-    inet_up_bloat_ms: Option<f64>,
+-    is_wifi: bool,
+-) -> String {
+-    let (inet_bloat, dominant_is_down) = match (inet_down_bloat_ms, inet_up_bloat_ms) {
+-        (Some(d), Some(u)) => {
+-            if u > d {
+-                (u, false)
+-            } else {
+-                (d, true)
+-            }
+-        }
+-        (Some(d), None) => (d, true),
+-        (None, Some(u)) => (u, false),
+-        (None, None) => {
+-            return "Inconclusive — run [B] to check router/Wi-Fi vs. ISP".to_string();
+-        }
+-    };
+-    if inet_bloat < 30.0 {
+-        return "Clean — neither your router nor ISP added lag under load".to_string();
+-    }
+-    let Some(gw_idle) = gw_idle_ms else {
+-        return "Router didn't reply to ping — can't tell local vs. ISP".to_string();
+-    };
+-    let gw_d = gw_down_ms.map(|v| (v - gw_idle).max(0.0));
+-    let gw_u = gw_up_ms.map(|v| (v - gw_idle).max(0.0));
+-    let matched_gw = if dominant_is_down {
+-        gw_d.or(gw_u)
+-    } else {
+-        gw_u.or(gw_d)
+-    };
+-    classify_gateway_vs_upstream(inet_bloat, matched_gw, is_wifi)
+-}
+-
+-/// Provide an evidence-based hint separating local (router/Wi-Fi) bufferbloat
+-/// from upstream (modem/ONT or ISP) bufferbloat.
+-#[cfg_attr(not(test), allow(dead_code))]
+-pub fn diagnose_bufferbloat(
+-    gw_idle_ms: Option<f64>,
+-    gw_down_ms: Option<f64>,
+-    gw_up_ms: Option<f64>,
+-    inet_bloat_ms: Option<f64>,
+-    is_wifi: bool,
+-) -> String {
+-    let Some(inet_bloat) = inet_bloat_ms else {
+-        return "Inconclusive — run [B] to check router/Wi-Fi vs. ISP".to_string();
+-    };
+-    if inet_bloat < 30.0 {
+-        return "Clean — neither your router nor ISP added lag under load".to_string();
+-    }
+-    let Some(gw_idle) = gw_idle_ms else {
+-        return "Router didn't reply to ping — can't tell local vs. ISP".to_string();
+-    };
+-    let gw_d = gw_down_ms.map(|v| (v - gw_idle).max(0.0));
+-    let gw_u = gw_up_ms.map(|v| (v - gw_idle).max(0.0));
+-    let gw_bloat = match (gw_d, gw_u) {
+-        (Some(d), Some(u)) => Some(d.max(u)),
+-        (Some(d), None) => Some(d),
+-        (None, Some(u)) => Some(u),
+-        (None, None) => None,
+-    };
+-    classify_gateway_vs_upstream(inet_bloat, gw_bloat, is_wifi)
+-}
+-
+-pub fn explain_glossary() -> Vec<(&'static str, &'static str)> {
+-    vec![
+-        (
+-            "blip Score (A+-F)",
+-            "Waveform-threshold bufferbloat grade on max(down, up) median added latency (+Delta ms; p95 spikes flagged separately): A+ <5, A <30, B <60, C <200, D <400, F >=400.",
+-        ),
+-        (
+-            "Bufferbloat (+Delta)",
+-            "Loaded median latency minus Idle Ping. Measures extra lag added by full router/modem/ISP queues when your link is busy.",
+-        ),
+-        (
+-            "Idle Ping",
+-            "Median round-trip time (ms) while the network is quiet (with Cloudflare Server-Timing subtracted). Lower is snappier for gaming, calls, and SSH.",
+-        ),
+-        (
+-            "Jitter",
+-            "Average bounce between consecutive ping samples. High jitter causes robotic voice and choppy video calls.",
+-        ),
+-        (
+-            "Packet Loss",
+-            "Percent of probes that never returned (ICMP ping when reachable, automatic HTTP fallback if ICMP is blocked). Causes freezes and retransmits.",
+-        ),
+-        (
+-            "p95 (95th %ile)",
+-            "Linearly interpolated 95th percentile of loaded pings. Exposes short lag spikes missed by the median.",
+-        ),
+-        (
+-            "Web/4K · Calls",
+-            "Web/4K: >=25 Mbps down & <=1% loss. Calls: >=5/3 Mbps, idle <150 ms, bloat <60 ms, jitter <25 ms, loss <1%.",
+-        ),
+-        (
+-            "Gaming · SSH/RDP",
+-            "Gaming: >=5/1 Mbps, idle <50 ms, bloat <30 ms, p95 bloat <60 ms, jitter <15 ms, 0% loss. SSH/RDP: idle <100 ms, bloat <30 ms, p95 bloat <60 ms, jitter <20 ms, loss <0.5%.",
+-        ),
+-        (
+-            "If Grade is C/D/F",
+-            "Try Ethernet instead of Wi-Fi, re-test without VPN, or enable SQM / CAKE on your router.",
+-        ),
+-    ]
+-}

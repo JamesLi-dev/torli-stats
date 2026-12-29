@@ -1,0 +1,112 @@
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -211,6 +211,18 @@
+     }
+ }
+ 
++pub(crate) struct IdleMeasurement {
++    pub node: Node,
++    pub ping_ms: f64,
++    ping_min_ms: f64,
++    ping_max_ms: f64,
++    jitter_ms: f64,
++    packet_loss_pct: f64,
++    loss_source: String,
++    ping_http_ms: u64,
++    loss_probe_ms: u64,
++}
++
+ impl SpeedTestRunner {
+     pub fn new() -> Self {
+         Self {
+@@ -278,13 +290,12 @@
+         }
+     }
+ 
+-    pub(crate) fn run_at(
++    pub(crate) fn measure_idle(
+         &self,
+         opts: TestOptions,
+         node: Node,
+-        agent: ureq::Agent,
+-        budget: Arc<AtomicU64>,
+-    ) -> Result<TestResult, TestError> {
++        agent: &ureq::Agent,
++    ) -> Result<IdleMeasurement, TestError> {
+         if self.is_cancelled() {
+             return Err(TestError::Cancelled);
+         }
+@@ -299,7 +310,7 @@
+         // Ranked mirrors already have a warm connection.
+         if opts.bufferbloat_mode || node == Node::Singapore {
+             node.ping(
+-                &agent,
++                agent,
+                 if opts.bufferbloat_mode {
+                     Duration::from_secs(8)
+                 } else {
+@@ -334,7 +345,14 @@
+                 return Err(TestError::Cancelled);
+             }
+             let t0 = Instant::now();
+-            match node.ping(&agent, Duration::from_secs(2)) {
++            let mut timeout = Duration::from_secs(2);
++            if !opts.bufferbloat_mode {
++                let remaining = Duration::from_secs(5)
++                    .checked_sub(ping_http_t0.elapsed())
++                    .ok_or_else(|| TestError::Other("Probe window elapsed".into()))?;
++                timeout = timeout.min(remaining);
++            }
++            match node.ping(agent, timeout) {
+                 Ok(server_ms) => {
+                     let raw_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                     let ms = match server_ms {
+@@ -431,16 +449,47 @@
+             (http_loss_pct, "http".to_string())
+         };
+         let loss_probe_ms = loss_t0.elapsed().as_millis() as u64;
++        Ok(IdleMeasurement {
++            node,
++            ping_ms,
++            ping_min_ms,
++            ping_max_ms,
++            jitter_ms,
++            packet_loss_pct,
++            loss_source,
++            ping_http_ms,
++            loss_probe_ms,
++        })
++    }
++
++    pub(crate) fn run_at(
++        &self,
++        opts: TestOptions,
++        idle: IdleMeasurement,
++        budget: Arc<AtomicU64>,
++    ) -> Result<TestResult, TestError> {
++        let IdleMeasurement {
++            node,
++            ping_ms,
++            ping_min_ms,
++            ping_max_ms,
++            jitter_ms,
++            packet_loss_pct,
++            loss_source,
++            ping_http_ms,
++            loss_probe_ms,
++        } = idle;
+         let use_loaded_udp_loss = loss_source == "udp";
+         {
+             let mut st = self.state.lock().unwrap();
++            st.node = Some(node);
+             st.ping_val = format!("{ping_ms:.1}");
+             st.jitter_val = format!("{jitter_ms:.1}");
+             st.loss_val = format!("{packet_loss_pct:.1}");
+             st.loss_source = loss_source.clone();
+             st.live_idle_ping_ms = Some(ping_ms);
+-            st.live_ping_done = probes;
++            st.live_ping_done = st.live_ping_total;
+             st.progress = 0.30;
+         }
+ 
+         if self.is_cancelled() {

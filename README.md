@@ -10,6 +10,7 @@ A lightweight, local system monitor for the macOS menu bar. Torli Stats keeps th
 - GPU usage when available through IOKit/IORegistry
 - Memory usage
 - Disk usage and free space
+- Manual quick tests with estimated bandwidth, quality, throughput, idle latency and local history
 - Live network speeds, Wi-Fi and Ethernet details, and optional public IP, location, and ISP lookup via IPQuery
 - Battery and charging status
 - Fan speed and temperature sensors when authorized
@@ -46,7 +47,7 @@ The Cask installs **Community**, not Pro. Both editions use the same bundle ID a
 ## Requirements
 
 - macOS 15 or later
-- Xcode Command Line Tools (source builds only)
+- Source packaging requires Xcode Command Line Tools, Python 3, Rust and Cargo (tested with Rust 1.96.0)
 
 ## Run from source
 
@@ -69,6 +70,8 @@ SKIP_INSTALL=1 ./build-app.sh
 ```
 
 ## Usage
+
+Use the speedometer on the Network card or **Settings → Speed Test**. A manual test compares [Cloudflare](https://speed.cloudflare.com/about), A573 in Tokyo and Clouvider in Amsterdam, with Hetzner in Singapore as a download-only fallback. Each contacted server sees the source IP. Adaptive sampling uses up to 250 MB down and 50 MB up, plus probes and protocol overhead. Results show steady download speed, sustained peak, jitter, a weighted route score and approximate data usage. Privacy mode stops testing. The last 100 quick tests are kept locally by default.
 
 Click the CPU/MEM values in the menu bar to open the dashboard. Click outside the dashboard to close it. Right-click the menu bar item to refresh all data, switch privacy mode, open Settings, view app information, or quit Torli Stats.
 

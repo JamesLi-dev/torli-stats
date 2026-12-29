@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Network
 
@@ -62,23 +63,35 @@ final class NetworkConnectionStore: ObservableObject {
     private let monitor = NWPathMonitor()
     @Published private(set) var connection: NetworkConnection?
     private(set) var revision = 0
+    let pathChanges = PassthroughSubject<NetworkConnection, Never>()
+    private var pathID: Int?
     private var cache: (info: PublicNetworkInfo, expires: Date)?
 
     init(observePath: Bool = true) {
         guard observePath else { return }
         monitor.pathUpdateHandler = { [weak self] path in
             let connection = NetworkConnection.read(path)
-            Task { @MainActor in self?.update(connection) }
+            // Route identity is in-memory only. Repeated NWPath notifications are common.
+            var route = Hasher()
+            route.combine(path.gateways.map(String.init(describing:)).sorted())
+            route.combine(NetworkDetailsReader.primaryInterface())
+            route.combine(path.supportsIPv4)
+            route.combine(path.supportsIPv6)
+            let pathID = route.finalize()
+            Task { @MainActor in self?.update(connection, pathID: pathID) }
         }
         monitor.start(queue: DispatchQueue(label: "local.torli.stats.network-path", qos: .utility))
     }
 
     deinit { monitor.cancel() }
 
-    func update(_ value: NetworkConnection) {
+    func update(_ value: NetworkConnection, pathID: Int? = nil) {
+        let changed = connection != value || self.pathID != pathID
+        self.pathID = pathID
         revision += 1
         cache = nil
         connection = value
+        if changed { pathChanges.send(value) }
     }
 
     func lookup(privacyMode: Bool, requested: Bool, now: Date = Date(),

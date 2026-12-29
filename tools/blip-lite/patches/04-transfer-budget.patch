@@ -1,0 +1,934 @@
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -668,17 +668,17 @@
+ 
+     fn run_download_phase(
+         &self,
+-        server: &ServerSpec,
+         opts: TestOptions,
+         phase_t0_slot: Arc<Mutex<Option<Instant>>>,
+         shared_warmup_ms: Arc<AtomicU64>,
+     ) -> Result<PhaseTransferResult, TestError> {
+         let duration = Duration::from_secs(opts.duration_secs.clamp(2, 60));
+         let max_bytes = opts.max_down_bytes.max(1_000_000);
+-        let effective_max_bytes = Arc::new(AtomicU64::new(max_bytes));
++
+         let initial_streams = opts.streams.unwrap_or(2).clamp(1, 16);
+ 
+         let total_bytes = Arc::new(AtomicU64::new(0));
++        let remaining = Arc::new(AtomicU64::new(max_bytes));
+         let down_chunk_bytes = Arc::new(AtomicU64::new(50_000_000));
+         let stop_flag = Arc::new(AtomicBool::new(false));
+         let first_byte = Arc::new(AtomicBool::new(false));
+@@ -687,9 +687,8 @@
+ 
+         let spawn_worker = |handles: &mut Vec<std::thread::JoinHandle<()>>| {
+             let runner = self.clone();
+-            let srv = server.clone();
+             let total = total_bytes.clone();
+-            let eff_max = effective_max_bytes.clone();
++            let budget = remaining.clone();
+             let chunk_cfg = down_chunk_bytes.clone();
+             let stop = stop_flag.clone();
+             let fb = first_byte.clone();
+@@ -702,44 +701,29 @@
+ 
+                 while !stop.load(Ordering::Relaxed) && !runner.is_cancelled() {
+                     let cur = total.load(Ordering::Relaxed);
+-                    let cur_cap = eff_max.load(Ordering::Relaxed);
++                    let cur_cap = max_bytes;
+                     if cur >= cur_cap {
+                         break;
+                     }
+-                    let cf_bytes = chunk_cfg.load(Ordering::Relaxed).min(cur_cap.max(1_000_000));
+-                    let req = match srv.provider {
+-                        ProviderKind::Cloudflare => SpeedTestRunner::apply_browser_headers(
+-                            ag.get(&format!("{}?bytes={cf_bytes}", srv.down_url)),
+-                        ),
+-                        ProviderKind::Blip => {
+-                            let sep = if srv.down_url.contains('?') { '&' } else { '?' };
+-                            ag.get(&format!("{}{}bytes={cf_bytes}", srv.down_url, sep))
+-                                .set("User-Agent", &format!("blip/{VERSION}"))
+-                        }
+-                        ProviderKind::LibreSpeed => {
+-                            let sep = if srv.down_url.contains('?') { '&' } else { '?' };
+-                            ag.get(&format!("{}{}ckSize=50", srv.down_url, sep))
+-                                .set("User-Agent", USER_AGENT_BROWSER)
+-                        }
+-                        // Plain streaming GET avoids both HTTP 416 range overflows on high stream
+-                        // counts / smaller files and HTTP 429 limit_req bursts from small slices.
+-                        ProviderKind::StaticHttp => ag
+-                            .get(&srv.down_url)
+-                            .set("User-Agent", &format!("blip/{VERSION}")),
+-                    };
+-                    let req = apply_server_token(req, srv.token.as_deref());
++                    let target = chunk_cfg
++                        .load(Ordering::Relaxed)
++                        .min((max_bytes / initial_streams as u64).max(1));
++                    let cf_bytes = reserve(&budget, target);
++                    if cf_bytes == 0 {
++                        break;
++                    }
++
++                    let req = SpeedTestRunner::apply_browser_headers(
++                        ag.get(&format!("{DOWNLOAD}?bytes={cf_bytes}")),
++                    );
+ 
+                     match req.call() {
+-                        Ok(resp) => {
+-                            if srv.is_cloudflare() {
+-                                runner.update_cf_ray_colo(resp.header("cf-ray"));
+-                            }
+-                            let mut reader = resp.into_reader();
++                        Ok(resp) if resp.status() == 200 => {
++                            let mut reader = resp.into_reader().take(cf_bytes);
+                             loop {
+                                 if stop.load(Ordering::Relaxed)
+                                     || runner.is_cancelled()
+-                                    || total.load(Ordering::Relaxed)
+-                                        >= eff_max.load(Ordering::Relaxed)
++                                    || total.load(Ordering::Relaxed) >= max_bytes
+                                 {
+                                     break;
+                                 }
+@@ -765,8 +749,7 @@
+                             let mut slot = err_slot.lock().unwrap();
+                             if slot.is_none() {
+                                 *slot = Some(TestError::Permission(
+-                                    "HTTP 401 Unauthorized (pass --token <CODE> or set BLIP_SERVER_TOKEN)"
+-                                        .to_string(),
++                                    "HTTP 401 Unauthorized".to_string(),
+                                 ));
+                             }
+                             break;
+@@ -778,6 +761,13 @@
+                             }
+                             break;
+                         }
++                        Ok(resp) => {
++                            *err_slot.lock().unwrap() = Some(TestError::Other(format!(
++                                "Unexpected HTTP {}",
++                                resp.status()
++                            )));
++                            break;
++                        }
+                         Err(e) => {
+                             if total.load(Ordering::Relaxed) == 0 {
+                                 let mut slot = err_slot.lock().unwrap();
+@@ -825,13 +815,8 @@
+         let mut warmup_secs: f64 = 1.2;
+         shared_warmup_ms.store((warmup_secs * 1000.0) as u64, Ordering::Relaxed);
+         let mut scale_stage: u8 = if opts.streams.is_some() { 2 } else { 0 };
+-        // Static HTTP file mirrors (e.g. Hetzner nginx) often enforce per-IP connection/request
+-        // bursts; cap auto-scaled download streams at 4 (2 + 2) unless user passed --streams.
+-        let auto_max_streams: usize = if server.provider == ProviderKind::StaticHttp {
+-            4
+-        } else {
+-            16
+-        };
++
++        let auto_max_streams = opts.streams.unwrap_or(16);
+ 
+         loop {
+             if self.is_cancelled() {
+@@ -841,9 +826,6 @@
+                 }
+                 return Err(TestError::Cancelled);
+             }
+-            // Sleep in 20 ms sub-steps (5 x 20 ms = 100 ms sample slice) so ultra-fast 10G+
+-            // / loopback links auto-stretch the transfer cap BEFORE workers hit the 1 GB preset
+-            // cap in <150 ms.
+             let slice_deadline = Instant::now() + Duration::from_millis(100);
+             while Instant::now() < slice_deadline {
+                 if self.is_cancelled() {
+@@ -856,21 +838,8 @@
+                 let rem = slice_deadline.saturating_duration_since(Instant::now());
+                 std::thread::sleep(rem.min(Duration::from_millis(20)));
+                 let cur_sub = total_bytes.load(Ordering::Relaxed);
+-                if !opts.explicit_max_bytes && cur_sub >= 10_000_000 {
+-                    let el = phase_t0.elapsed().as_secs_f64().max(0.01);
+-                    let est_mbps = (cur_sub as f64 * 8.0) / (el * 1_000_000.0);
+-                    if est_mbps >= 1000.0 {
+-                        let needed_mb = ((est_mbps * duration.as_secs_f64() * 1.5) / 8.0)
+-                            .ceil()
+-                            .clamp(1000.0, 10_000.0) as u64;
+-                        effective_max_bytes.fetch_max(needed_mb * 1_000_000, Ordering::Relaxed);
+-                        if est_mbps >= 1500.0 {
+-                            down_chunk_bytes.store(250_000_000, Ordering::Relaxed);
+-                        }
+-                    }
+-                }
+                 if phase_t0.elapsed() >= duration
+-                    || cur_sub >= effective_max_bytes.load(Ordering::Relaxed)
++                    || cur_sub >= max_bytes
+                     || active_workers.load(Ordering::Relaxed) == 0
+                 {
+                     break;
+@@ -916,12 +885,6 @@
+             } else if live_mbps >= 500.0 {
+                 down_chunk_bytes.store(100_000_000, Ordering::Relaxed);
+             }
+-            if !opts.explicit_max_bytes && live_mbps >= 1000.0 {
+-                let needed_mb = ((live_mbps * duration.as_secs_f64() * 1.5) / 8.0)
+-                    .ceil()
+-                    .clamp(1000.0, 10_000.0) as u64;
+-                effective_max_bytes.fetch_max(needed_mb * 1_000_000, Ordering::Relaxed);
+-            }
+ 
+             if scale_stage == 0 && elapsed_secs >= 0.6 {
+                 scale_stage = 1;
+@@ -951,7 +914,7 @@
+             }
+ 
+             if elapsed >= duration
+-                || cur_bytes >= effective_max_bytes.load(Ordering::Relaxed)
++                || cur_bytes >= max_bytes
+                 || active_workers.load(Ordering::Relaxed) == 0
+             {
+                 break;
+@@ -993,12 +956,6 @@
+         let actual_down_mb = final_bytes as f64 / 1_000_000.0;
+         let steady_secs = (active_secs - warmup_secs).max(0.0);
+         let ramp_ratio = compute_ramp_ratio(&slices, warmup_secs);
+-        let stretched = effective_max_bytes.load(Ordering::Relaxed);
+-        let auto_stretched_cap_mb = if !opts.explicit_max_bytes && stretched > max_bytes {
+-            Some(stretched / 1_000_000)
+-        } else {
+-            None
+-        };
+         let (min_mbps, max_mbps) = match compute_down_speed_range(&slices, warmup_secs, down_mbps) {
+             Some((lo, hi)) => (Some(lo), Some(hi)),
+             None => (None, None),
+@@ -1012,45 +969,28 @@
+             active_secs,
+             steady_secs,
+             ramp_ratio,
+-            auto_stretched_cap_mb,
+         })
+     }
+ 
+     fn run_upload_phase(
+         &self,
+-        server: &ServerSpec,
+         opts: TestOptions,
+         down_mbps_hint: f64,
+         phase_t0_slot: Arc<Mutex<Option<Instant>>>,
+         shared_warmup_ms: Arc<AtomicU64>,
+     ) -> Result<PhaseTransferResult, TestError> {
+-        let is_postman = server.up_url.contains("postman-echo.com");
+         let duration = Duration::from_secs(opts.duration_secs.clamp(2, 60));
+-        let max_bytes = if is_postman {
+-            opts.max_up_bytes.min(15_000_000)
+-        } else {
+-            opts.max_up_bytes.max(1_000_000)
+-        };
+-        let initial_max_bytes =
+-            if !is_postman && !opts.explicit_max_bytes && down_mbps_hint >= 1000.0 {
+-                max_bytes.max(2_000_000_000)
+-            } else {
+-                max_bytes
+-            };
+-        let effective_max_bytes = Arc::new(AtomicU64::new(initial_max_bytes));
+-        let (hint_streams, initial_chunk) = initial_upload_hint(down_mbps_hint, is_postman);
+-        let initial_streams = if is_postman {
+-            1
+-        } else {
+-            opts.streams.unwrap_or(hint_streams).clamp(1, 16)
+-        };
++        let max_bytes = opts.max_up_bytes.max(1_000_000);
++        let (hint_streams, initial_chunk) = initial_upload_hint(down_mbps_hint);
++        let initial_streams = opts.streams.unwrap_or(hint_streams).clamp(1, 16);
+ 
+         let total_bytes = Arc::new(AtomicU64::new(0));
++        let remaining = Arc::new(AtomicU64::new(max_bytes));
+         let acked_bytes = Arc::new(AtomicU64::new(0));
+         // Monotonic cumulative server-ACKed bytes & (t_ack_secs, cum_acked) history on HTTP 200 OK.
+         type AckLog = Arc<Mutex<(u64, Vec<(f64, u64)>)>>;
+         let ack_log: AckLog = Arc::new(Mutex::new((0, Vec::with_capacity(128))));
+-        let min_chunk: u64 = if is_postman { 65_536 } else { 128_000 };
++        let min_chunk: u64 = 128_000;
+         let shared_chunk_bytes = Arc::new(AtomicU64::new(initial_chunk));
+         let stop_flag = Arc::new(AtomicBool::new(false));
+         let first_byte = Arc::new(AtomicBool::new(false));
+@@ -1061,9 +1001,8 @@
+         let spawn_worker = |handles: &mut Vec<std::thread::JoinHandle<()>>| {
+             let worker_idx = handles.len();
+             let runner = self.clone();
+-            let srv = server.clone();
+             let total = total_bytes.clone();
+-            let eff_max = effective_max_bytes.clone();
++            let budget = remaining.clone();
+             let acked = acked_bytes.clone();
+             let ack_log_w = ack_log.clone();
+             let t0_slot_w = phase_t0_slot.clone();
+@@ -1079,7 +1018,7 @@
+                 let mut first_req = true;
+                 while !stop.load(Ordering::Relaxed) && !runner.is_cancelled() {
+                     let cur = total.load(Ordering::Relaxed);
+-                    let limit = eff_max.load(Ordering::Relaxed);
++                    let limit = max_bytes;
+                     if cur >= limit {
+                         break;
+                     }
+@@ -1090,7 +1029,7 @@
+                         target_chunk /= 2;
+                     }
+                     first_req = false;
+-                    let this_chunk = target_chunk.min(limit - cur);
++                    let this_chunk = reserve(&budget, target_chunk);
+                     if this_chunk == 0 {
+                         break;
+                     }
+@@ -1102,22 +1041,13 @@
+                         fb.clone(),
+                         fbuf.clone(),
+                     );
+-                    let mut req = if srv.provider == ProviderKind::Cloudflare
+-                        || srv.up_url.contains("speed.cloudflare.com")
+-                    {
+-                        SpeedTestRunner::apply_browser_headers(ag.post(&srv.up_url))
+-                    } else {
+-                        ag.post(&srv.up_url).set("User-Agent", USER_AGENT_BROWSER)
+-                    };
+-                    req = apply_server_token(req, srv.token.as_deref())
++
++                    let req = SpeedTestRunner::apply_browser_headers(ag.post(UPLOAD))
+                         .set("Content-Type", "application/octet-stream")
+                         .set("Content-Length", &this_chunk.to_string());
+ 
+                     match req.send(reader) {
+-                        Ok(resp) => {
+-                            if srv.is_cloudflare() {
+-                                runner.update_cf_ray_colo(resp.header("cf-ray"));
+-                            }
++                        Ok(resp) if resp.status() == 200 => {
+                             let _ = std::io::copy(
+                                 &mut resp.into_reader().take(MAX_UPLOAD_RESP_DRAIN_BYTES),
+                                 &mut std::io::sink(),
+@@ -1134,6 +1064,13 @@
+                             let cum = log.0;
+                             log.1.push((t_secs, cum));
+                         }
++                        Ok(resp) => {
++                            *err_slot.lock().unwrap() = Some(TestError::Other(format!(
++                                "Unexpected HTTP {}",
++                                resp.status()
++                            )));
++                            break;
++                        }
+                         Err(e) => {
+                             if total.load(Ordering::Relaxed) == 0 && !stop.load(Ordering::Relaxed) {
+                                 let mut slot = err_slot.lock().unwrap();
+@@ -1183,7 +1120,7 @@
+         let mut warmup_target_secs: f64 = 1.2;
+         shared_warmup_ms.store((warmup_target_secs * 1000.0) as u64, Ordering::Relaxed);
+         let mut warmup_mark: Option<(f64, u64)> = None;
+-        let fixed_streams = opts.streams.is_some() || is_postman;
++        let fixed_streams = opts.streams.is_some();
+         let mut scale_stage: u8 = 0;
+ 
+         loop {
+@@ -1249,26 +1186,6 @@
+                 st.live_phase_mb = live_up_bytes as f64 / 1_000_000.0;
+                 st.live_phase_remaining_secs = rem_secs;
+             }
+-            let recent_drain_mbps = stage2_mark
+-                .or(stage1_mark)
+-                .or(scale_base)
+-                .and_then(|(mt, mb)| {
+-                    let span = elapsed_secs - mt;
+-                    if span >= 0.3 {
+-                        let d_bytes = cur_bytes.saturating_sub(mb);
+-                        Some((d_bytes as f64 * 8.0) / (span * 1_000_000.0))
+-                    } else {
+-                        None
+-                    }
+-                })
+-                .unwrap_or(live_mbps);
+-            let stretch_mbps = live_mbps.max(recent_drain_mbps);
+-            if !is_postman && !opts.explicit_max_bytes && stretch_mbps >= 500.0 {
+-                let needed_mb = ((stretch_mbps * duration.as_secs_f64() * 1.5) / 8.0)
+-                    .ceil()
+-                    .clamp(500.0, 10_000.0) as u64;
+-                effective_max_bytes.fetch_max(needed_mb * 1_000_000, Ordering::Relaxed);
+-            }
+ 
+             // Evaluate true server-ACK or wire-drain rate after initial 0.2s SO_SNDBUF burst.
+             if scale_stage == 0 && elapsed_secs >= 0.7 {
+@@ -1284,10 +1201,8 @@
+                     }
+                     _ => live_mbps,
+                 });
+-                shared_chunk_bytes.store(
+-                    adaptive_upload_chunk_bytes(drain_mbps, is_postman),
+-                    Ordering::Relaxed,
+-                );
++                shared_chunk_bytes
++                    .store(adaptive_upload_chunk_bytes(drain_mbps), Ordering::Relaxed);
+                 if !fixed_streams {
+                     let target = adaptive_target_streams(drain_mbps);
+                     if target > handles.len() {
+@@ -1313,10 +1228,8 @@
+                     }
+                     _ => live_mbps,
+                 });
+-                shared_chunk_bytes.store(
+-                    adaptive_upload_chunk_bytes(stage1_rate, is_postman),
+-                    Ordering::Relaxed,
+-                );
++                shared_chunk_bytes
++                    .store(adaptive_upload_chunk_bytes(stage1_rate), Ordering::Relaxed);
+                 if !fixed_streams && duration >= Duration::from_secs(6) {
+                     let target = adaptive_target_streams(stage1_rate);
+                     if target > handles.len() {
+@@ -1342,10 +1255,8 @@
+                         }
+                         _ => live_mbps,
+                     });
+-                    shared_chunk_bytes.store(
+-                        adaptive_upload_chunk_bytes(stage2_rate, is_postman),
+-                        Ordering::Relaxed,
+-                    );
++                    shared_chunk_bytes
++                        .store(adaptive_upload_chunk_bytes(stage2_rate), Ordering::Relaxed);
+                     if !fixed_streams {
+                         let target = adaptive_target_streams(stage2_rate);
+                         if target > handles.len() {
+@@ -1364,7 +1275,7 @@
+             }
+ 
+             if elapsed >= duration
+-                || cur_bytes >= effective_max_bytes.load(Ordering::Relaxed)
++                || cur_bytes >= max_bytes
+                 || active_workers.load(Ordering::Relaxed) == 0
+             {
+                 break;
+@@ -1390,12 +1301,10 @@
+         }
+ 
+         let final_bytes = total_bytes.load(Ordering::Relaxed);
+-        if final_bytes == 0 {
+-            let err = first_err
+-                .lock()
+-                .unwrap()
+-                .take()
+-                .unwrap_or_else(|| TestError::Other("Upload failed: 0 bytes sent".to_string()));
++        if acked_bytes.load(Ordering::Relaxed) == 0 {
++            let err = first_err.lock().unwrap().take().unwrap_or_else(|| {
++                TestError::Other("Upload failed: no acknowledged bytes".to_string())
++            });
+             return Err(err);
+         }
+ 
+@@ -1431,12 +1340,6 @@
+         let steady_secs = (active_secs - warmup_target_secs).max(0.0);
+         let ramp_ratio = compute_upload_ramp_ratio(&ack_events_snapshot, warmup_target_secs)
+             .or_else(|| compute_ramp_ratio(&slices, warmup_target_secs));
+-        let stretched = effective_max_bytes.load(Ordering::Relaxed);
+-        let auto_stretched_cap_mb = if !opts.explicit_max_bytes && stretched > max_bytes {
+-            Some(stretched / 1_000_000)
+-        } else {
+-            None
+-        };
+         let (min_mbps, max_mbps) =
+             match compute_up_speed_range(&ack_events_snapshot, warmup_target_secs, up_mbps) {
+                 Some((lo, hi)) => (Some(lo), Some(hi)),
+@@ -1451,7 +1354,6 @@
+             active_secs,
+             steady_secs,
+             ramp_ratio,
+-            auto_stretched_cap_mb,
+         })
+     }
+ }
+@@ -1465,7 +1367,6 @@
+     active_secs: f64,
+     steady_secs: f64,
+     ramp_ratio: Option<f64>,
+-    auto_stretched_cap_mb: Option<u64>,
+ }
+ 
+ /// Wait briefly for worker threads to exit after `stop_flag` is set, then detach any
+@@ -2592,472 +2493,13 @@
+     }
+ }
+ 
+-/// Parse default gateway IP from macOS `route -n get default` output.
+-pub fn parse_macos_gateway(output: &str) -> Option<String> {
+-    for line in output.lines() {
+-        if let Some(rest) = line.trim().strip_prefix("gateway:") {
+-            let gw = rest.trim();
+-            let ip_part = gw.split('%').next().unwrap_or("");
+-            if !gw.is_empty()
+-                && ip_part.parse::<std::net::IpAddr>().is_ok()
+-                && is_safe_ping_target(gw)
+-            {
+-                return Some(gw.to_string());
+-            }
+-        }
+-    }
+-    None
+-}
+-
+-/// Parse default IPv4 gateway from Linux `/proc/net/route` content, choosing the
+-/// default route with the lowest route Metric (column 7) when multiple defaults exist.
+-pub fn parse_linux_proc_route_gateway(content: &str) -> Option<String> {
+-    let mut best: Option<(u32, String)> = None;
+-    for line in content.lines().skip(1) {
+-        let parts: Vec<&str> = line.split_whitespace().collect();
+-        if parts.len() >= 4 && parts[1] == "00000000" {
+-            if let (Ok(flags), Ok(gw_hex)) = (
+-                u32::from_str_radix(parts[3], 16),
+-                u32::from_str_radix(parts[2], 16),
+-            ) {
+-                if flags & 2 != 0 && gw_hex != 0 {
+-                    let metric = parts
+-                        .get(6)
+-                        .and_then(|m| m.parse::<u32>().ok())
+-                        .unwrap_or(u32::MAX);
+-                    if best.as_ref().is_none_or(|(m, _)| metric < *m) {
+-                        let b = gw_hex.to_le_bytes();
+-                        best = Some((metric, format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3])));
+-                    }
+-                }
+-            }
+-        }
+-    }
+-    best.map(|(_, gw)| gw)
+-}
+-
+-/// Parse a single RTT (ms) from macOS, Linux, or Windows `ping` output.
+-pub fn parse_ping_rtt_ms(output: &str) -> Option<f64> {
+-    let low = output.to_lowercase();
+-    for marker in ["time=", "time<"] {
+-        if let Some(idx) = low.find(marker) {
+-            let rest = &low[idx + marker.len()..];
+-            let num_str: String = rest
+-                .chars()
+-                .take_while(|c| c.is_ascii_digit() || *c == '.')
+-                .collect();
+-            if let Ok(val) = num_str.parse::<f64>() {
+-                if val.is_finite() && val >= 0.0 {
+-                    return Some(val);
+-                }
+-            }
+-        }
+-    }
+-    None
+-}
+-
+-/// Parse all per-reply RTT values (ms) from multi-packet `ping` output.
+-pub fn parse_all_ping_rtts(output: &str) -> Vec<f64> {
+-    output.lines().filter_map(parse_ping_rtt_ms).collect()
+-}
+-
+-fn detect_default_gateway() -> Option<String> {
+-    if cfg!(target_os = "macos") || cfg!(target_os = "freebsd") {
+-        let out = Command::new("route")
+-            .args(["-n", "get", "default"])
+-            .output()
+-            .ok()?;
+-        parse_macos_gateway(&String::from_utf8_lossy(&out.stdout))
+-    } else if cfg!(target_os = "linux") {
+-        let content = std::fs::read_to_string("/proc/net/route").ok()?;
+-        parse_linux_proc_route_gateway(&content)
+-    } else if cfg!(target_os = "windows") {
+-        let out = Command::new("route")
+-            .args(["print", "0.0.0.0"])
+-            .output()
+-            .ok()?;
+-        for line in String::from_utf8_lossy(&out.stdout).lines() {
+-            let cols: Vec<&str> = line.split_whitespace().collect();
+-            if cols.len() >= 3 && cols[0] == "0.0.0.0" && cols[1] == "0.0.0.0" {
+-                let gw = cols[2];
+-                if gw.parse::<std::net::IpAddr>().is_ok() {
+-                    return Some(gw.to_string());
+-                }
+-            }
+-        }
+-        None
+-    } else {
+-        None
+-    }
+-}
+-
+-fn ping_single_rtt_ms(
+-    host: &str,
+-    timeout_ms: u32,
+-    cancel: &AtomicBool,
+-    stop: Option<&AtomicBool>,
+-) -> Option<f64> {
+-    if !is_safe_ping_target(host) {
+-        return None;
+-    }
+-    let mut cmd = Command::new("ping");
+-    if cfg!(target_os = "windows") {
+-        cmd.args(["-n", "1", "-w", &timeout_ms.to_string(), host]);
+-    } else {
+-        let wait_val = if cfg!(target_os = "macos") || cfg!(target_os = "freebsd") {
+-            timeout_ms.to_string()
+-        } else {
+-            ((timeout_ms / 1000).max(1)).to_string()
+-        };
+-        cmd.env("LC_ALL", "C")
+-            .args(["-n", "-c", "1", "-W", &wait_val, "--", host]);
+-    }
+-    let (stdout, _) = run_command_cancellable(&mut cmd, cancel, stop)?;
+-    parse_ping_rtt_ms(&stdout)
+-}
+-
+-/// Measure idle RTT to the local default gateway using the median of 5 rapid pings
+-/// (4 on Windows), avoiding single-ping ARP or Wi-Fi power-save wakeup skew.
+-fn measure_gateway_idle_ms(host: &str, cancel: &AtomicBool) -> Option<f64> {
+-    if !is_safe_ping_target(host) {
+-        return None;
+-    }
+-    let mut cmd = Command::new("ping");
+-    if cfg!(target_os = "windows") {
+-        cmd.args(["-n", "4", "-w", "500", host]);
+-    } else {
+-        let wait_val = if cfg!(target_os = "macos") || cfg!(target_os = "freebsd") {
+-            "500"
+-        } else {
+-            "1"
+-        };
+-        cmd.env("LC_ALL", "C")
+-            .args(["-n", "-c", "5", "-i", "0.2", "-W", wait_val, "--", host]);
+-    }
+-    if let Some((stdout, _)) = run_command_cancellable(&mut cmd, cancel, None) {
+-        let mut rtts = parse_all_ping_rtts(&stdout);
+-        if !rtts.is_empty() {
+-            rtts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+-            return Some(median_sorted(&rtts));
+-        }
+-    }
+-    if cancel.load(Ordering::Relaxed) {
+-        return None;
+-    }
+-    ping_single_rtt_ms(host, 500, cancel, None)
+-}
+-
+-/// Streaming local default-gateway prober.
+-///
+-/// Spawns a single long-lived `ping` child process per phase (`ping -n -i 0.2 <gw>` on Unix,
+-/// `ping -t <gw>` on Windows) instead of forking 60+ `ping -c 1` processes, and cleanly
+-/// kills the child on stop/drop so stdout EOF unblocks the reader immediately.
+-struct GatewayProbe {
+-    stop_flag: Arc<AtomicBool>,
+-    done_flag: Arc<AtomicBool>,
+-    child: Arc<Mutex<Option<Child>>>,
+-    samples: Arc<Mutex<Vec<(Instant, f64)>>>,
+-    phase_t0_slot: Arc<Mutex<Option<Instant>>>,
+-    fallback_t0: Instant,
+-    warmup_ms: Arc<AtomicU64>,
+-    handle: Option<std::thread::JoinHandle<()>>,
+-}
+-
+-impl GatewayProbe {
+-    fn start(
+-        gateway_ip: &str,
+-        runner: SpeedTestRunner,
+-        phase_t0_slot: Arc<Mutex<Option<Instant>>>,
+-        warmup_ms: Arc<AtomicU64>,
+-    ) -> Self {
+-        let stop_flag = Arc::new(AtomicBool::new(false));
+-        let done_flag = Arc::new(AtomicBool::new(false));
+-        let child_slot: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+-        let samples = Arc::new(Mutex::new(Vec::new()));
+-        let fallback_t0 = Instant::now();
+-
+-        let stop_bg = stop_flag.clone();
+-        let done_bg = done_flag.clone();
+-        let child_bg = child_slot.clone();
+-        let samples_bg = samples.clone();
+-        let gw = gateway_ip.to_string();
+-
+-        let handle = std::thread::spawn(move || {
+-            if is_safe_ping_target(&gw) {
+-                let mut cmd = Command::new("ping");
+-                if cfg!(target_os = "windows") {
+-                    cmd.args(["-t", "-w", "500", &gw]);
+-                } else {
+-                    cmd.env("LC_ALL", "C").args(["-n", "-i", "0.2", "--", &gw]);
+-                }
+-                if let Ok(mut spawned) = cmd
+-                    .stdin(Stdio::null())
+-                    .stdout(Stdio::piped())
+-                    .stderr(Stdio::null())
+-                    .spawn()
+-                {
+-                    let stdout = spawned.stdout.take();
+-                    *child_bg.lock().unwrap() = Some(spawned);
+-                    if let Some(out) = stdout {
+-                        let mut reader = BufReader::new(out);
+-                        let mut line = String::new();
+-                        while !stop_bg.load(Ordering::Relaxed) && !runner.is_cancelled() {
+-                            line.clear();
+-                            match reader.read_line(&mut line) {
+-                                Ok(0) | Err(_) => break,
+-                                Ok(_) => {
+-                                    if let Some(ms) = parse_ping_rtt_ms(&line) {
+-                                        samples_bg.lock().unwrap().push((Instant::now(), ms));
+-                                    }
+-                                }
+-                            }
+-                        }
+-                    }
+-                    if let Some(mut c) = child_bg.lock().unwrap().take() {
+-                        let _ = c.kill();
+-                        let _ = c.wait();
+-                    }
+-                }
+-            }
+-            done_bg.store(true, Ordering::Relaxed);
+-        });
+-
+-        Self {
+-            stop_flag,
+-            done_flag,
+-            child: child_slot,
+-            samples,
+-            phase_t0_slot,
+-            fallback_t0,
+-            warmup_ms,
+-            handle: Some(handle),
+-        }
+-    }
+-
+-    fn kill_child(&self) {
+-        if let Some(mut c) = self.child.lock().unwrap().take() {
+-            let _ = c.kill();
+-            let _ = c.wait();
+-        }
+-    }
+-
+-    fn signal_stop(&self) {
+-        self.stop_flag.store(true, Ordering::Relaxed);
+-        self.kill_child();
+-    }
+-
+-    fn stop_and_median(mut self) -> Option<f64> {
+-        self.stop_flag.store(true, Ordering::Relaxed);
+-        self.kill_child();
+-        let deadline = Instant::now() + Duration::from_millis(350);
+-        while !self.done_flag.load(Ordering::Relaxed) && Instant::now() < deadline {
+-            std::thread::sleep(Duration::from_millis(15));
+-        }
+-        if let Some(h) = self.handle.take() {
+-            if h.is_finished() {
+-                let _ = h.join();
+-            }
+-        }
+-        let base_t0 = self
+-            .phase_t0_slot
+-            .lock()
+-            .unwrap()
+-            .unwrap_or(self.fallback_t0);
+-        let warmup_secs = self.warmup_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+-        let guard = self.samples.lock().unwrap();
+-        if guard.is_empty() {
+-            return None;
+-        }
+-        // Exclude initial warmup when >= 4 steady-state gateway pings exist, synced with LoadedLatencyProbe.
+-        let steady: Vec<f64> = guard
+-            .iter()
+-            .filter(|&&(inst, ms)| {
+-                inst >= base_t0
+-                    && inst.duration_since(base_t0).as_secs_f64() >= warmup_secs
+-                    && ms.is_finite()
+-                    && ms >= 0.0
+-            })
+-            .map(|&(_, ms)| ms)
+-            .collect();
+-        let mut vals = if steady.len() >= 4 {
+-            steady
+-        } else {
+-            guard
+-                .iter()
+-                .filter(|&&(_, ms)| ms.is_finite() && ms >= 0.0)
+-                .map(|&(_, ms)| ms)
+-                .collect()
+-        };
+-        if vals.is_empty() {
+-            return None;
+-        }
+-        vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+-        Some(median_sorted(&vals))
+-    }
+-}
+-
+-impl Drop for GatewayProbe {
+-    fn drop(&mut self) {
+-        self.stop_flag.store(true, Ordering::Relaxed);
+-        self.kill_child();
+-    }
+-}
+-
+-/// Parse the `ip=<addr>` line from a Cloudflare `/cdn-cgi/trace` response body.
+-pub(crate) fn parse_cloudflare_trace_ip(body: &str) -> Option<IpAddr> {
+-    for line in body.lines() {
+-        let trimmed = line.trim();
+-        if let Some(val) = trimmed.strip_prefix("ip=") {
+-            if let Ok(addr) = val.trim().parse::<IpAddr>() {
+-                return Some(addr);
+-            }
+-        }
+-    }
+-    None
+-}
+-
+-/// Parse a plain-text single-IP endpoint response (e.g., `api4.ipify.org` / `api6.ipify.org`).
+-pub(crate) fn parse_plain_ip_text(body: &str) -> Option<IpAddr> {
+-    body.trim().parse::<IpAddr>().ok()
+-}
+-
+-/// Zero-packet kernel routing table check for whether this host has a route for the
+-/// requested IP family. Skipped when an HTTPS proxy is configured so proxy-mediated
+-/// environments still attempt the probe.
+-fn has_ip_family_route(want_v4: bool) -> bool {
+-    let has_proxy = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+-        .iter()
+-        .any(|k| {
+-            std::env::var(k)
+-                .map(|v| !v.trim().is_empty())
+-                .unwrap_or(false)
+-        });
+-    if has_proxy {
+-        return true;
+-    }
+-    let (bind_addr, targets): (&str, [&str; 2]) = if want_v4 {
+-        ("0.0.0.0:0", ["1.1.1.1:443", "8.8.8.8:443"])
+-    } else {
+-        (
+-            "[::]:0",
+-            ["[2606:4700:4700::1111]:443", "[2001:4860:4860::8888]:443"],
+-        )
+-    };
+-    let Ok(sock) = UdpSocket::bind(bind_addr) else {
+-        return false;
+-    };
+-    targets.iter().any(|t| sock.connect(t).is_ok())
+-}
+-
+-/// Probe the complementary public IP family (IPv4 when primary was IPv6, or IPv6 when
+-/// primary was IPv4). Tries Cloudflare's IP-literal trace endpoint first (zero DNS),
+-/// then falls back to `api4.ipify.org` / `api6.ipify.org` if Cloudflare is unreachable.
+-fn probe_secondary_public_ip(want_v4: bool) -> Option<String> {
+-    if !has_ip_family_route(want_v4) {
+-        return None;
+-    }
+-    let timeout = Duration::from_millis(1500);
+-    let agent = crate::tls::agent_builder()
+-        .timeout_connect(timeout)
+-        .timeout_read(timeout)
+-        .timeout_write(timeout)
+-        .timeout(timeout)
+-        .user_agent(USER_AGENT_BROWSER)
+-        .build();
+-
+-    let cf_url = if want_v4 {
+-        "https://1.1.1.1/cdn-cgi/trace"
+-    } else {
+-        "https://[2606:4700:4700::1111]/cdn-cgi/trace"
+-    };
+-    if let Ok(resp) = agent.get(cf_url).call() {
+-        if resp.status() == 200 {
+-            if let Some(raw) = read_bounded_string(resp.into_reader(), 4096) {
+-                if let Some(addr) = parse_cloudflare_trace_ip(&raw) {
+-                    if addr.is_ipv4() == want_v4 {
+-                        return Some(addr.to_string());
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    let ipify_url = if want_v4 {
+-        "https://api4.ipify.org"
+-    } else {
+-        "https://api6.ipify.org"
+-    };
+-    if let Ok(resp) = agent.get(ipify_url).call() {
+-        if resp.status() == 200 {
+-            if let Some(raw) = read_bounded_string(resp.into_reader(), 4096) {
+-                if let Some(addr) = parse_plain_ip_text(&raw) {
+-                    if addr.is_ipv4() == want_v4 {
+-                        return Some(addr.to_string());
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    None
+-}
+-
+-/// Split stored SQLite `(ip, ip_v6)` columns into `(Option<ipv4>, Option<ipv6>)`,
+-/// handling legacy single-column IPv4/IPv6 rows as well as non-IP labels (`N/A (local)`).
+-pub fn split_stored_public_ips(ip_col: &str, ip_v6_col: &str) -> (Option<String>, Option<String>) {
+-    let mut v4: Option<String> = None;
+-    let mut v6: Option<String> = None;
+-    if let Ok(addr) = ip_col.trim().parse::<IpAddr>() {
+-        match addr {
+-            IpAddr::V4(a) => v4 = Some(a.to_string()),
+-            IpAddr::V6(a) => v6 = Some(a.to_string()),
+-        }
+-    }
+-    if let Ok(addr) = ip_v6_col.trim().parse::<IpAddr>() {
+-        match addr {
+-            IpAddr::V4(a) if v4.is_none() => v4 = Some(a.to_string()),
+-            IpAddr::V6(a) if v6.is_none() => v6 = Some(a.to_string()),
+-            _ => {}
+-        }
+-    }
+-    (v4, v6)
+-}
+-
+-/// Format the compact single-line `Public IP` value for the TUI `EDGE & ROUTE` panel.
+-/// - Single-stack (or non-IP label like `N/A (LAN)`): identical to single-IP display.
+-/// - Dual-stack on wide terminals: `203.0.113.42  •  2001:db8::...` (full when it fits,
+-///   ellipsized IPv6 when mid-width).
+-/// - Dual-stack on narrow (~80-col) terminals: `203.0.113.42 (+IPv6)`.
+-pub fn format_public_ip_for_width(
+-    ipv4: &str,
+-    ipv6: &str,
+-    fallback_ip: &str,
+-    avail_width: usize,
+-) -> String {
+-    if !ipv4.is_empty() && !ipv6.is_empty() {
+-        let sep = crate::constants::to_ascii("  •  ");
+-        let full = format!("{ipv4}{sep}{ipv6}");
+-        if full.chars().count() <= avail_width {
+-            return full;
+-        }
+-        let prefix_len = ipv4.chars().count() + sep.chars().count();
+-        if avail_width >= prefix_len + 11 {
+-            let v6_budget = avail_width - prefix_len;
+-            let keep = v6_budget.saturating_sub(3);
+-            let cut: String = ipv6.chars().take(keep).collect();
+-            return format!("{ipv4}{sep}{cut}...");
+-        }
+-        let badge = format!("{ipv4} (+IPv6)");
+-        if badge.chars().count() <= avail_width {
+-            return badge;
+-        }
+-        return ipv4.to_string();
+-    }
+-    if !ipv4.is_empty() {
+-        ipv4.to_string()
+-    } else if !ipv6.is_empty() {
+-        ipv6.to_string()
+-    } else {
+-        fallback_ip.to_string()
+-    }
+-}
++// Reserve before making a request. Parallel transfers share a fixed payload
++// budget. A failed or interrupted request never gets an automatic retry.
++pub(crate) fn reserve(remaining: &AtomicU64, requested: u64) -> u64 {
++    let previous = remaining
++        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
++            Some(n.saturating_sub(requested))
++        })
++        .unwrap();
++    previous.min(requested)
++}
