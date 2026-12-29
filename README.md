@@ -10,7 +10,7 @@ A lightweight, local system monitor for the macOS menu bar. Torli Stats keeps th
 - GPU usage when available through IOKit/IORegistry
 - Memory usage
 - Disk usage and free space
-- Real-time network upload and download speeds
+- Live network speeds, Wi-Fi and Ethernet details, and optional public IP, location, and ISP lookup via IPQuery
 - Battery and charging status
 - Fan speed and temperature sensors when authorized
 - Top processes by CPU or memory usage

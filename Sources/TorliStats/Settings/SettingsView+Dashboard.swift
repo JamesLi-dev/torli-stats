@@ -50,6 +50,11 @@ extension SettingsView {
                     }
                 }
 
+                Toggle(StatsL10n.text("network.auto_lookup"), isOn: $settings.publicNetworkLookupEnabled)
+                    .help(StatsL10n.text("network.lookup_help"))
+                    .disabled(!settings.showNetworkCard)
+                    .font(.caption)
+
                 Toggle(StatsL10n.text("settings.dashboard.codex_token_activity"), isOn: $settings.codexTokenActivityEnabled)
                     .help(StatsL10n.text("settings.dashboard.codex_token_activity_help"))
                     .font(.caption)

@@ -8,12 +8,13 @@ struct MetricCard<Content: View, Footer: View>: View {
     let density: DashboardDensity
     let valueColor: Color
     let badgeColor: Color
+    let badgeAction: (() -> Void)?
     let isInteractive: Bool
     let contentHeight: CGFloat?
     let content: Content
     let footer: Footer
 
-    init(title: String, icon: String, value: String, badge: String, density: DashboardDensity = .standard, valueColor: Color = .primary, badgeColor: Color = Color.primary.opacity(0.78), isInteractive: Bool = false, contentHeight: CGFloat? = nil, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer = { EmptyView() }) {
+    init(title: String, icon: String, value: String, badge: String, density: DashboardDensity = .standard, valueColor: Color = .primary, badgeColor: Color = Color.primary.opacity(0.78), badgeAction: (() -> Void)? = nil, isInteractive: Bool = false, contentHeight: CGFloat? = nil, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer = { EmptyView() }) {
         self.title = title
         self.icon = icon
         self.value = value
@@ -21,6 +22,7 @@ struct MetricCard<Content: View, Footer: View>: View {
         self.density = density
         self.valueColor = valueColor
         self.badgeColor = badgeColor
+        self.badgeAction = badgeAction
         self.isInteractive = isInteractive
         self.contentHeight = contentHeight
         self.content = content()
@@ -48,7 +50,16 @@ struct MetricCard<Content: View, Footer: View>: View {
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(.secondary)
                 Spacer()
-                if !badge.isEmpty {
+                if let badgeAction {
+                    Button(action: badgeAction) {
+                        DashboardChip(text: badge, tint: badgeColor, fontSize: 10, weight: .semibold, verticalPadding: 4)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help(StatsL10n.text("network.details"))
+                    .accessibilityLabel(StatsL10n.text("network.details") + ", " + badge)
+                    .anchorPreference(key: NetworkBadgeAnchor.self, value: .bounds) { $0 }
+                } else if !badge.isEmpty {
                     DashboardChip(
                         text: badge,
                         tint: badgeColor,

@@ -11,7 +11,7 @@ extension AppSettings {
         [
             "themePreference", "showCPU", "showMemory", "showDownload", "showUpload",
             "showCPUCard", "showGPUCard", "showMemoryCard", "showDiskCard",
-            "showNetworkCard", "showNetworkApplicationsCard", "showFanCard", "showTypingCard", "showPowerCard", "showProcessesCard",
+            "showNetworkCard", "publicNetworkLookupEnabled", "showNetworkApplicationsCard", "showFanCard", "showTypingCard", "showPowerCard", "showProcessesCard",
             "showCodexCard", "showWakaTimeCard", "wakaTimeEnabled", "wakaTimeRange", "dashboardDensity", "showDashboardDeviceInfo", "showTemperatureTags", "showProcessPID", "dashboardModuleOrder", "showCodexStatusItem", "showCPUTemperatureStatusItem", "showGPUTemperatureStatusItem", "showTypingStatusItem", "codexStatusMetric", "codexStatusBarMode", "codexStatusBarAccountLimit", "statusBarMetricOrder",
             "systemStatusBarStyle", "statusBarFontSize", "showStatusBarMetricIcons", "statusBarUsageColorsEnabled", "networkRateUnit", "networkRateDecimalPlaces", "showStatusBarLogo", "statusBarLogoStyle", "statusBarLogoAnimation", "statusBarLogoAnimated", "statusBarStaticLogo", "statusBarRunner", "privacyMode", "automaticUpdateChecks", "typingStatsEnabled", "codexDefaultAccountName", "codexHomePath", "codexAutoRefresh", "codexTokenActivityEnabled", "codexRefreshInterval", "codexManagedAccounts", "powerSavingMode", "manualMonitoringPaused", "backgroundMonitoringEnabled", "nightMonitoringPauseEnabled", "adaptiveSamplingEnabled", "nightMonitoringPauseStartSeconds", "nightMonitoringPauseEndSeconds", "batteryRefreshInterval", "lowBatterySavingEnabled", "lowBatteryThreshold", "processLimit", "processSort", "refreshInterval"
         ].forEach { defaults.removeObject(forKey: $0) }
@@ -26,6 +26,7 @@ extension AppSettings {
         showMemoryCard = true
         showDiskCard = true
         showNetworkCard = true
+        publicNetworkLookupEnabled = false
         showNetworkApplicationsCard = true
         showFanCard = true
         showTypingCard = true

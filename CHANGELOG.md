@@ -4,6 +4,18 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-29
+
+### English
+
+- Click the Wi-Fi or Ethernet badge on the Network card to copy your local IPv4 address and check system proxy settings, link speed, and Wi-Fi signal strength. The details open inside the dashboard and follow the light or dark theme.
+- Look up your public IP, approximate location, and ISP via IPQuery. Automatic lookup when opening network details is off by default. Privacy mode hides addresses, location, and ISP and disables lookups.
+
+### 中文
+
+- 点击网络卡片右上角的 Wi-Fi 或有线标签，即可在面板内查看系统代理、链路速率和 Wi-Fi 信号强度，复制局域网 IPv4 地址。详情气泡适配亮色和暗色主题。
+- 支持通过 IPQuery 查询公网 IP、大致位置和运营商。默认手动查询，可在「设置 → 面板」中开启自动查询。隐私模式下隐藏地址、位置和运营商，并停用查询。
+
 ## [1.14.10] - 2026-12-22
 
 ### English

@@ -19,6 +19,10 @@ Torli Stats 是一个运行在 macOS 状态栏中的本地系统监控工具。C
 
 点击状态栏中的 CPU/MEM 数值可以打开 Dashboard。右键点击状态栏项目可以刷新数据、切换隐私模式、打开设置、查看应用信息或退出应用。
 
+点击网络卡片右上角的 **Wi-Fi** 或 **有线** 标签，可查看和复制局域网 IPv4，查看系统代理设置和链路信息。Wi-Fi 还会显示信号强度。链路速率与实际下载速度可能不同。系统代理设置无法判断每条连接是否经过 VPN 或代理。
+
+如需查看公网 IP、估算位置和运营商，点击气泡内的 **通过 IPQuery 查询**。默认手动查询。若希望每次打开气泡时自动查询，可在 **设置 > 面板** 中开启此选项。[IPQuery](https://ipquery.io/developers/api/) 会看到这次请求的出口 IP。结果只在内存中缓存 10 分钟，网络路径变化后失效。隐私模式会隐藏地址、位置和运营商并停用查询。
+
 ### 2. 快速开始
 
 从 [Releases](https://github.com/JamesLi-dev/torli-stats/releases/latest) 下载 arm64 安装包。当前发布包采用 ad-hoc 签名，尚未配置 Developer ID 公证；macOS 可能拦截首次打开，升级后也可能要求重新授权。下载版不需要安装 Xcode。
@@ -258,6 +262,10 @@ Requirements:
 - Xcode Command Line Tools for source builds
 
 Click the CPU/MEM values in the menu bar to open the Dashboard. Right-click the menu-bar item to refresh data, switch privacy mode, open Settings, view app information, or quit the app.
+
+Click **Wi-Fi** or **Ethernet** on the Network card to copy your local IPv4 address and check system proxy settings, link speed, and Wi-Fi signal strength when available. Link speed can differ from actual throughput. System proxy settings cannot establish whether each connection uses a proxy or VPN.
+
+Choose **Look up via IPQuery** to see the public IP, approximate location, and ISP. Automatic lookup when opening details is off by default and can be enabled in **Settings > Dashboard**. [IPQuery](https://ipquery.io/developers/api/) sees the IP used for the request. Results are cached in memory for 10 minutes and invalidated on network path changes. Privacy mode hides addresses, location, and ISP and disables lookups.
 
 ### 2. Quick start
 

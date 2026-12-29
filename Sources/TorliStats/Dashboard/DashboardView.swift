@@ -33,6 +33,8 @@ struct DashboardView: View {
     static let maximumPopoverHeight: CGFloat = 820
 
     @AppStorage("dashboardSelectedTab") private var selectedTab = "monitoring"
+    @ObservedObject private var network = NetworkConnectionStore.shared
+    @State private var showsNetworkDetails = false
     @State private var headerHeight: CGFloat = 0
     @State private var measuredContent: DashboardContentSize?
     @Environment(\.colorScheme) private var colorScheme
@@ -152,7 +154,11 @@ struct DashboardView: View {
         .onAppear {
             if selectedTab != activeTab { selectedTab = activeTab }
         }
-        .onChange(of: selectedTab) { _, _ in onTabChange() }
+        .onChange(of: selectedTab) { _, _ in
+            showsNetworkDetails = false
+            onTabChange()
+        }
+        .onChange(of: settings.showNetworkCard) { _, _ in showsNetworkDetails = false }
         .onPreferenceChange(DashboardHeaderHeightKey.self) { height in
             headerHeight = height
             reportMeasuredHeight()
@@ -168,6 +174,19 @@ struct DashboardView: View {
         .frame(width: Self.panelWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(panelSurface)
+        .overlayPreferenceValue(NetworkBadgeAnchor.self) { anchor in
+            if showsNetworkDetails, let anchor, let connection = network.connection {
+                GeometryReader { proxy in
+                    Color.clear.contentShape(Rectangle()).onTapGesture { showsNetworkDetails = false }
+                    NetworkDetailsBubble(
+                        anchor: proxy[anchor], panelSize: proxy.size, connection: connection,
+                        store: network, privacy: settings.privacyMode,
+                        autoLookup: settings.publicNetworkLookupEnabled && !store.isMonitoringPaused
+                    )
+                    .id(network.revision)
+                }
+            }
+        }
         .clipShape(DashboardLayout.popoverShape)
         .preferredColorScheme(settings.theme.colorScheme)
     }
@@ -376,7 +395,14 @@ struct DashboardView: View {
                 Text(StatsL10n.format("dashboard.available_space", store.diskFree))
             }
         case .network:
-            MetricCard(title: StatsL10n.text("dashboard.network"), icon: "network", value: formatRate(store.download), badge: StatsL10n.text("dashboard.live"), density: settings.dashboardDensity) {
+            MetricCard(
+                title: StatsL10n.text("dashboard.network"),
+                icon: "network",
+                value: formatRate(store.download),
+                badge: network.connection?.kind.title ?? "…",
+                density: settings.dashboardDensity,
+                badgeAction: { showsNetworkDetails.toggle() }
+            ) {
                 NetworkChart(download: store.networkDownloadHistory, upload: store.networkUploadHistory)
             } footer: {
                 HStack(spacing: 14) {
