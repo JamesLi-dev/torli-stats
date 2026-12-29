@@ -4,6 +4,10 @@
 
 ## 当前已完成
 
+- [x] 社区版和便签设置支持密码加密导出及导入；包含 WakaTime OAuth 令牌和 Codex 账号路径，不包含 Codex 登录文件、便签正文、统计、Pro 私有数据或系统授权。
+
+- [x] 社区版在独立 `torli-dev/homebrew-torli-stats` Tap 提供 Homebrew Cask；按公开 arm64 Release 自动计算 SHA256 并更新。Pro 不包含在社区版 Cask 中。
+
 - [x] 选择 Codex Home 后验证目录、`auth.json` 和 Codex CLI；账号删除前确认，并提示只移除配置、不删除本机 Home 或登录态。
 
 - [x] 显示 Credits、周额度、重置时间和登录失效状态。
@@ -118,8 +122,6 @@ Developer ID 需要先申请，相关签名、公证及升级验收排在最后�
 ## 建议执行顺序
 
 - [ ] **可分享快照**：生成不包含账号路径和隐私输入数据的系统状态图片或文本摘要。
-- [x] 社区版在独立 `torli-dev/homebrew-torli-stats` Tap 提供 Homebrew Cask；按公开 arm64 Release 自动计算 SHA256 并更新。Pro 不包含在社区版 Cask 中。
 - [ ] 验证 Cask 的真实安装、升级和卸载及 Tap 自动同步；评估 Pro 独立分发渠道与安装冲突。
-- [x] 社区版和便签设置支持密码加密导出及导入；包含 WakaTime OAuth 令牌和 Codex 账号路径，不包含 Codex 登录文件、便签正文、统计、Pro 私有数据或系统授权。
 - [ ] 评估匿名聚合统计导入导出，以及 Pro 私有设置的独立备份方案；便签内容已有独立导入导出。
 1. **可直接推进**：Codex 账号配置与状态提示、便签格式操作和快捷键缺口；先核对现有实现，再按可独立交付的项拆分。
