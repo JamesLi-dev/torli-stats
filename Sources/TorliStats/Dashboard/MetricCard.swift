@@ -9,12 +9,14 @@ struct MetricCard<Content: View, Footer: View>: View {
     let valueColor: Color
     let badgeColor: Color
     let badgeAction: (detail: MetricDetail, perform: () -> Void)?
+    let speedAction: (() -> Void)?
+    let testing: Bool
     let isInteractive: Bool
     let contentHeight: CGFloat?
     let content: Content
     let footer: Footer
 
-    init(title: String, icon: String, value: String, badge: String, density: DashboardDensity = .standard, valueColor: Color = .primary, badgeColor: Color = Color.primary.opacity(0.78), badgeAction: (detail: MetricDetail, perform: () -> Void)? = nil, isInteractive: Bool = false, contentHeight: CGFloat? = nil, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer = { EmptyView() }) {
+    init(title: String, icon: String, value: String, badge: String, density: DashboardDensity = .standard, valueColor: Color = .primary, badgeColor: Color = Color.primary.opacity(0.78), badgeAction: (detail: MetricDetail, perform: () -> Void)? = nil, speedAction: (() -> Void)? = nil, testing: Bool = false, isInteractive: Bool = false, contentHeight: CGFloat? = nil, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer = { EmptyView() }) {
         self.title = title
         self.icon = icon
         self.value = value
@@ -23,6 +25,8 @@ struct MetricCard<Content: View, Footer: View>: View {
         self.valueColor = valueColor
         self.badgeColor = badgeColor
         self.badgeAction = badgeAction
+        self.speedAction = speedAction
+        self.testing = testing
         self.isInteractive = isInteractive
         self.contentHeight = contentHeight
         self.content = content()
@@ -43,13 +47,40 @@ struct MetricCard<Content: View, Footer: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: density == .compact ? 3 : 6) {
-            HStack(alignment: .center) {
-                Label(title, systemImage: icon)
-                    .font(AppTypography.cardTitle)
-                    .lineLimit(1)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.secondary)
-                Spacer()
+            HStack(alignment: .center, spacing: speedAction == nil ? nil : 4) {
+                Group {
+                    if speedAction != nil {
+                        ViewThatFits(in: .horizontal) {
+                            Label(title, systemImage: icon).fixedSize()
+                            Text(title).minimumScaleFactor(0.8)
+                        }
+                    } else {
+                        Label(title, systemImage: icon)
+                    }
+                }
+                .font(AppTypography.cardTitle)
+                .lineLimit(1)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.secondary)
+                Spacer(minLength: speedAction == nil ? nil : 0)
+                if let speedAction {
+                    Button(action: speedAction) {
+                        Image(systemName: "speedometer")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(testing ? Color.accentColor : Color.primary.opacity(0.78))
+                            .frame(width: 22, height: 20)
+                            .background((testing ? Color.accentColor : Color.primary).opacity(0.09),
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(alignment: .topTrailing) {
+                                if testing { Circle().fill(Color.accentColor).frame(width: 5, height: 5) }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help(StatsL10n.text(testing ? "speed.traffic" : "speed.quick"))
+                    .accessibilityLabel(StatsL10n.text(testing ? "speed.traffic" : "speed.quick"))
+                    .anchorPreference(key: MetricBadgeAnchors.self, value: .bounds) { [.speedTest: $0] }
+                }
                 if let badgeAction {
                     let help = StatsL10n.text(badgeAction.detail.rawValue + ".details")
                     Button(action: badgeAction.perform) {
@@ -72,10 +103,20 @@ struct MetricCard<Content: View, Footer: View>: View {
             }
 
             if !value.isEmpty {
-                Text(value)
-                    .font(AppTypography.metricValue)
-                    .foregroundStyle(valueColor)
-                    .contentTransition(.numericText())
+                HStack(spacing: 4) {
+                    Text(value)
+                        .font(AppTypography.metricValue)
+                        .foregroundStyle(valueColor)
+                        .contentTransition(.numericText())
+                    if testing && density == .compact {
+                        Text(StatsL10n.text("speed.included"))
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .help(StatsL10n.text("speed.traffic"))
+                    }
+                }
             }
 
             if density != .compact {

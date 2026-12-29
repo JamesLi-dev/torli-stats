@@ -21,6 +21,16 @@ Torli Stats 是一个运行在 macOS 状态栏中的本地系统监控工具。C
 
 点击网络卡片右上角的 **Wi-Fi** 或 **有线** 标签，可查看和复制局域网 IPv4，查看系统代理设置和链路信息。Wi-Fi 还会显示信号强度。链路速率与实际下载速度可能不同。系统代理设置无法判断每条连接是否经过 VPN 或代理。
 
+点击连接标签左侧的仪表按钮，再点 **开始测速**。也可以打开 **设置 → 网络测速**。打开页面本身不会发起测速。选点后依次测量空闲延迟、下载和上传。下载采样 5～8 秒，最多 250 MB。上传采样 3～5 秒，最多 50 MB。速度稳定时可缩短采样，达到流量上限会提前结束。整次测试最多 30 秒，探测和协议开销另计。切换节点也共用这些额度。计费网络上请留意用量。
+
+快测同时探测 [Cloudflare](https://speed.cloudflare.com/about)、东京 A573 和阿姆斯特丹 Clouvider，按各节点 5 次延迟的中位数选点。Cloudflare 不超过 300 毫秒且与最快节点相差不超过 15 毫秒时优先。正式传输前复测所选节点，若中位延迟超过 300 毫秒，则重新比较其他可用节点一次。三者均不可用时，尝试新加坡 Hetzner，仅测下载和延迟。所有参与探测的节点都能看到来源 IP。结果及历史显示实际测速节点。
+
+关闭面板后仍会继续，可从任一入口取消。实时网速含测速流量。切换网络、离线、进入隐私模式、睡眠或退出应用会停止测试。成功结果会保存到本机，默认保留最近 100 条快测记录。点击 **测速记录** 可查看、删除单条或确认清空。记录不包含 IP、Wi-Fi 名称和代理地址。
+
+「下载」显示稳态速度，「下载峰值」来自至少 0.5 秒的持续传输。样本不足或旧记录没有峰值时显示「—」。如果结束时速度还在明显上升，会提示可能尚未达到峰值。用量为测试数据估算值。
+
+「约 500M 宽带」按稳态下载速度估算，未匹配到常见档位时再参考持续峰值，无法确认签约套餐。结束时下载速度仍明显上升，会暂缓估算带宽。评分只反映本次连接到该节点的表现。稳态下载占 40 分，持续峰值占 15 分，上传占 20 分，延迟占 15 分，抖动占 10 分。抖动表示相邻延迟读数平均相差多少毫秒。将鼠标悬停在新记录的评分上可查看权重。旧记录保留原评级。下载有效采样不足 0.5 秒时只显示实测值。上传缺失或采样过短时，仍可按下载估算带宽，暂不评级。
+
 如需查看公网 IP、估算位置和运营商，点击气泡内的 **通过 IPQuery 查询**。默认手动查询。若希望每次打开气泡时自动查询，可在 **设置 > 面板** 中开启此选项。[IPQuery](https://ipquery.io/developers/api/) 会看到这次请求的出口 IP。结果只在内存中缓存 10 分钟，网络路径变化后失效。隐私模式会隐藏地址、位置和运营商并停用查询。
 
 ### 2. 快速开始
@@ -262,6 +272,14 @@ Requirements:
 - Xcode Command Line Tools for source builds
 
 Click the CPU/MEM values in the menu bar to open the Dashboard. Right-click the menu-bar item to refresh data, switch privacy mode, open Settings, view app information, or quit the app.
+
+Click the speedometer beside the connection badge, then **Start test**, or open **Settings → Speed Test**. Opening either view starts no test. After server selection and idle latency checks, downloads run for 5–8 seconds and uploads for 3–5 seconds. Stable speeds shorten the test. Reaching 250 MB down or 50 MB up ends that phase early. The overall timeout is 30 seconds. Allow for probe and protocol overhead. All attempts share the same payload limits. Consider data charges.
+
+The test compares [Cloudflare](https://speed.cloudflare.com/about), A573 in Tokyo and Clouvider in Amsterdam in parallel. It ranks servers by median latency over five requests, favoring Cloudflare within 15 ms of the fastest if its median is at most 300 ms. If the selected server exceeds 300 ms during confirmation, the other available servers are measured again once. The final fallback is Hetzner in Singapore for download and latency only. Every server contacted sees your source IP. Results and history show the selected server.
+
+Live traffic includes test traffic. Closing the panel leaves the test running. Cancel from either view. Going offline, changing networks, enabling privacy mode, sleeping or quitting stops the test. **Test history** keeps the last 100 successful quick tests on this Mac by default. Delete individual records or confirm clearing all. Records exclude IP addresses, Wi-Fi names and proxy addresses.
+
+Download shows steady throughput. Peak uses at least half a second of sustained transfer. Older or insufficient samples may have no peak. Results flag speeds still rising at the end of the test and show estimated data usage. Bandwidth estimates use steady download speed first and can use the sustained peak to refine a nearby tier. They cannot identify your subscription. No tier is shown when the download is still ramping up. The route score awards up to 40 points for steady download, 15 for sustained peak, 20 for upload, 15 for latency and 10 for jitter. Jitter measures the mean absolute difference between consecutive latency samples. Hover over a new score to see weights. Older grades are preserved. A download tier needs 0.5 seconds of steady download samples. An overall grade also needs 0.5 seconds of steady upload samples.
 
 Click **Wi-Fi** or **Ethernet** on the Network card to copy your local IPv4 address and check system proxy settings, link speed, and Wi-Fi signal strength when available. Link speed can differ from actual throughput. System proxy settings cannot establish whether each connection uses a proxy or VPN.
 

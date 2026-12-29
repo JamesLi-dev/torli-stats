@@ -4,6 +4,7 @@ import SwiftUI
 final class SettingsNavigation: ObservableObject {
     static let shared = SettingsNavigation()
     @Published var selectedCategory: SettingsCategory = .appearance
+    @Published var speedHistoryRequest: UUID?
     @Published var selectedStatisticsTab: StatisticsDetailTab = .typing
 }
 
@@ -106,20 +107,28 @@ struct SettingsView: View {
                 .ignoresSafeArea()
 
             HStack(spacing: 0) {
-            sidebar
+                sidebar
 
-            Divider()
+                Divider()
 
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 18) {
-                    settingsContent
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 18) {
+                            settingsContent
+                        }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .padding(AppMetrics.windowContentPadding)
+                        .background(ThinScrollViewConfigurator())
+                    }
+                    .id(navigation.selectedCategory == .speedTest)
+                    .task(id: navigation.speedHistoryRequest) {
+                        guard navigation.selectedCategory == .speedTest, navigation.speedHistoryRequest != nil else { return }
+                        if features.speedTest == nil { proxy.scrollTo("speed.history", anchor: .top) }
+                        navigation.speedHistoryRequest = nil
+                    }
+                    .scrollIndicators(.hidden)
+                    .background(.clear)
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(AppMetrics.windowContentPadding)
-                .background(ThinScrollViewConfigurator())
-            }
-            .scrollIndicators(.hidden)
-            .background(.clear)
             }
         }
         .sheet(isPresented: $isAddingCodexAccount) {
@@ -194,6 +203,12 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        case .speedTest:
+            if let provider = features.speedTest {
+                provider.settingsView(service: .shared)
+            } else {
+                SpeedTestSettings(service: .shared)
+            }
         case .development:
             settingsPage {
                 codexSection
@@ -232,6 +247,7 @@ enum SettingsCategory: Hashable, CaseIterable, Identifiable {
     case statusBar
     case dashboard
     case monitoring
+    case speedTest
     case development
     case statistics
     case notes
@@ -239,7 +255,7 @@ enum SettingsCategory: Hashable, CaseIterable, Identifiable {
     case system
 
     static var allCases: [SettingsCategory] {
-        [.appearance, .statusBar, .dashboard, .monitoring, .development, .statistics, .notes]
+        [.appearance, .statusBar, .dashboard, .monitoring, .speedTest, .development, .statistics, .notes]
             + FeatureRegistry.shared.features.map { .feature($0.id) } + [.system]
     }
     var id: Self { self }
@@ -249,6 +265,7 @@ enum SettingsCategory: Hashable, CaseIterable, Identifiable {
         case .appearance: return StatsL10n.text("settings.category.appearance")
         case .statusBar: return StatsL10n.text("settings.category.status_bar")
         case .dashboard: return StatsL10n.text("settings.category.dashboard")
+        case .speedTest: return StatsL10n.text("speed.title")
         case .monitoring: return StatsL10n.text("settings.category.monitoring")
         case .development: return StatsL10n.text("settings.category.development")
         case .statistics: return StatsL10n.text("settings.category.statistics")
@@ -264,6 +281,7 @@ enum SettingsCategory: Hashable, CaseIterable, Identifiable {
         case .statusBar: return "menubar.rectangle"
         case .dashboard: return "rectangle.grid.2x2"
         case .monitoring: return "waveform.path.ecg"
+        case .speedTest: return "speedometer"
         case .development: return "chevron.left.forwardslash.chevron.right"
         case .statistics: return "chart.bar.xaxis"
         case .feature(let id): return FeatureRegistry.shared.feature(id)?.systemImage ?? "puzzlepiece.extension"

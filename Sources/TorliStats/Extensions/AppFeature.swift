@@ -40,8 +40,15 @@ public extension TorliStatisticsProvider {
     func developmentHeadline(store: WakaTimeUsageStore) -> AnyView? { nil }
 }
 
+@MainActor
+public protocol TorliSpeedTestProvider {
+    var dashboardLinkTitle: String { get }
+    func settingsView(service: SpeedTestService) -> AnyView
+}
+
 final class FeatureRegistry: ObservableObject {
     static let shared = FeatureRegistry()
+    var speedTest: (any TorliSpeedTestProvider)?
     var statistics: (any TorliStatisticsProvider)?
     private(set) var features: [any TorliFeature] = []
     private var subscriptions = Set<AnyCancellable>()
@@ -67,7 +74,8 @@ final class FeatureRegistry: ObservableObject {
 public enum TorliApplication {
     static var instanceController: SingleInstanceController?
 
-    public static func run(features: [any TorliFeature] = [], statistics: (any TorliStatisticsProvider)? = nil) {
+    public static func run(features: [any TorliFeature] = [], statistics: (any TorliStatisticsProvider)? = nil,
+                           speedTest: (any TorliSpeedTestProvider)? = nil) {
         let controller = SingleInstanceController(identifier: Bundle.main.bundleIdentifier ?? "local.torli.stats")
         do {
             guard try controller.start() else { return }
@@ -81,6 +89,7 @@ public enum TorliApplication {
             return
         }
         instanceController = controller
+        FeatureRegistry.shared.speedTest = speedTest
         FeatureRegistry.shared.statistics = statistics
         FeatureRegistry.shared.register(features)
         TorliStatsApp.main()

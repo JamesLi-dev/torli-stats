@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MetricDetail: String {
-    case network, memory, disk, cpu, gpu, fan, power, cycles
+    case network, speedTest, memory, disk, cpu, gpu, fan, power, cycles
 }
 
 struct MetricBadgeAnchors: PreferenceKey {
@@ -17,11 +17,11 @@ struct MetricBubblePlacement {
     let arrowX: CGFloat
     let above: Bool
 
-    init(anchor: CGRect, panel: CGSize, rows: Int, width preferredWidth: CGFloat = 264) {
+    init(anchor: CGRect, panel: CGSize, rows: Int, width preferredWidth: CGFloat = 264, contentHeight: CGFloat? = nil) {
         let margin: CGFloat = 6
         let gap: CGFloat = 5
         let width = min(preferredWidth, panel.width - 2 * margin)
-        let height = CGFloat(rows) * 26 + 22 + Self.arrow
+        let height = (contentHeight ?? CGFloat(rows) * 26) + 22 + Self.arrow
         let below = panel.height - margin - anchor.maxY - gap
         let top = anchor.minY - gap - margin
         above = below < height && top > below
@@ -60,11 +60,12 @@ struct MetricBubble<Content: View>: View {
     let panelSize: CGSize
     let rowCount: Int
     let width: CGFloat
+    var contentHeight: CGFloat? = nil
     @ViewBuilder var content: () -> Content
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let placement = MetricBubblePlacement(anchor: anchor, panel: panelSize, rows: rowCount, width: width)
+        let placement = MetricBubblePlacement(anchor: anchor, panel: panelSize, rows: rowCount, width: width, contentHeight: contentHeight)
         let shape = MetricBubbleShape(arrowX: placement.arrowX, above: placement.above)
         ScrollView(.vertical) {
             content()

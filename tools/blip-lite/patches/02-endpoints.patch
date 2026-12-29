@@ -1,0 +1,791 @@
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -1,27 +1,19 @@
+-use std::io::{BufRead, BufReader, Read};
++//! Cloudflare-only measurement engine adapted from picogeeks/blip v0.12.0.
++//! See LICENSE. No registry, metadata, local network discovery or fallback hosts.
++use super::bufferbloat::{
++    compute_loaded_stats, compute_loaded_stats_with_timeouts, median_sorted, LoadedLatencyStats,
++};
++use std::io::Read;
++const USER_AGENT_BROWSER: &str = "TorliStats-Blip/0.1";
++const PING: &str = "https://speed.cloudflare.com/__down?bytes=0";
++const DOWNLOAD: &str = "https://speed.cloudflare.com/__down";
++const UPLOAD: &str = "https://speed.cloudflare.com/__up";
+ use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+-use std::path::Path;
+-use std::process::{Child, Command, Stdio};
+ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+ use std::sync::{mpsc, Arc, Mutex};
+ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+ 
+ use serde::Serialize;
+-
+-use crate::bufferbloat::{
+-    compute_blip_score, compute_loaded_stats, compute_loaded_stats_with_timeouts,
+-    diagnose_bufferbloat_directional, median_sorted, GatewayReport, LoadedLatencyStats,
+-};
+-use crate::constants::{
+-    parse_colo_info, read_bounded_string, strip_terminal_escapes, USER_AGENT_BROWSER, VERSION,
+-    VPN_PREFIXES,
+-};
+-use crate::servers::{
+-    apply_server_token, classify_server_scope, is_cgnat_ipv4, is_tailscale_specific_host,
+-    validate_remote_server_ssrf, ProviderKind, ServerScope, ServerSpec, TrustTier,
+-};
+-
+-const MAX_META_RESPONSE_BYTES: usize = 64 * 1024;
+ const MAX_UPLOAD_RESP_DRAIN_BYTES: u64 = 256 * 1024;
+ pub const CLOUDFLARE_STUN_ADDR: &str = "stun.cloudflare.com:3478";
+ const STUN_MAGIC_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
+@@ -273,408 +265,11 @@
+         }
+     }
+ 
+-    fn update_cf_ray_colo(&self, cf_ray: Option<&str>) {
+-        let Some(raw) = cf_ray else {
+-            return;
+-        };
+-        if let Some((code, disp)) = parse_cf_ray_colo(raw) {
+-            let mut st = self.state.lock().unwrap();
+-            st.cf_colo_code = code.clone();
+-            st.cf_colo_display = disp.clone();
+-            st.colo_code = code;
+-            st.colo_display = disp;
+-        }
+-    }
+-
+-    /// Apply local/LAN/VPN scope metadata when targeting a non-public server (loopback, LAN,
+-    /// or Tailscale/CGNAT VPN). Returns `true` when external `/meta` lookup should be skipped.
+-    /// For public servers, restores any cached public metadata and returns `false`.
+-    pub fn apply_local_scope_meta(&self, server: &ServerSpec) -> bool {
+-        let scope = classify_server_scope(server);
+-        let mut st = self.state.lock().unwrap();
+-        if scope == ServerScope::Public {
+-            st.active_local_scope = false;
+-            if !st.public_isp.is_empty() {
+-                st.isp = st.public_isp.clone();
+-                st.asn = st.public_asn.clone();
+-                st.location = st.public_location.clone();
+-                st.ip = st.public_ip.clone();
+-                st.ipv4 = st.public_ipv4.clone();
+-                st.ipv6 = st.public_ipv6.clone();
+-            } else {
+-                st.isp = "Detecting ISP...".to_string();
+-                st.asn.clear();
+-                st.location = "Detecting location...".to_string();
+-                st.ip = "...".to_string();
+-                st.ipv4.clear();
+-                st.ipv6.clear();
+-            }
+-            return false;
+-        }
+-
+-        let suffix = if server.provider == ProviderKind::Blip {
+-            "blip --serve"
+-        } else {
+-            "custom"
+-        };
+-        let (isp_label, loc_label, ip_label) = match scope {
+-            ServerScope::Loopback => ("Loopback", "Localhost", "N/A (local)"),
+-            ServerScope::PrivateLan => ("Private LAN", "Local Network", "N/A (LAN)"),
+-            ServerScope::VpnOverlay => {
+-                let lbl = if is_tailscale_specific_host(&server.host)
+-                    || st.vpn_name.to_ascii_lowercase().contains("tailscale")
+-                {
+-                    "Tailscale / VPN"
+-                } else {
+-                    "VPN Tunnel"
+-                };
+-                (lbl, "VPN Peer", "N/A (VPN)")
+-            }
+-            ServerScope::Public => unreachable!(),
+-        };
+-        st.active_local_scope = true;
+-        st.isp = format!("{isp_label} ({suffix})");
+-        st.asn.clear();
+-        st.location = loc_label.to_string();
+-        st.ip = ip_label.to_string();
+-        st.ipv4.clear();
+-        st.ipv6.clear();
+-        true
+-    }
+-
+-    /// Record primary public IP immediately, then run a quick secondary-family probe
+-    /// (Cloudflare IP-literal trace -> api4/api6.ipify.org fallback) so dual-stack
+-    /// users see both Public IPv4 and Public IPv6.
+-    fn record_and_enrich_public_ip(&self, primary_ip: &str) {
+-        let mut v4 = String::new();
+-        let mut v6 = String::new();
+-        let parsed = primary_ip.trim().parse::<IpAddr>().ok();
+-        match parsed {
+-            Some(IpAddr::V4(a)) => v4 = a.to_string(),
+-            Some(IpAddr::V6(a)) => v6 = a.to_string(),
+-            None => {}
+-        }
+-        {
+-            let mut st = self.state.lock().unwrap();
+-            st.public_ipv4 = v4.clone();
+-            st.public_ipv6 = v6.clone();
+-            st.public_ip = if !v4.is_empty() {
+-                v4.clone()
+-            } else if !v6.is_empty() {
+-                v6.clone()
+-            } else {
+-                primary_ip.to_string()
+-            };
+-            if !st.active_local_scope {
+-                st.ipv4 = st.public_ipv4.clone();
+-                st.ipv6 = st.public_ipv6.clone();
+-                st.ip = st.public_ip.clone();
+-            }
+-        }
+-
+-        // Only probe the complementary family when the primary address parsed cleanly.
+-        if let Some(addr) = parsed {
+-            let want_v4 = addr.is_ipv6();
+-            if let Some(other) = probe_secondary_public_ip(want_v4) {
+-                if want_v4 {
+-                    v4 = other;
+-                } else {
+-                    v6 = other;
+-                }
+-                let mut st = self.state.lock().unwrap();
+-                st.public_ipv4 = v4.clone();
+-                st.public_ipv6 = v6.clone();
+-                st.public_ip = if !v4.is_empty() {
+-                    v4.clone()
+-                } else {
+-                    v6.clone()
+-                };
+-                if !st.active_local_scope {
+-                    st.ipv4 = st.public_ipv4.clone();
+-                    st.ipv6 = st.public_ipv6.clone();
+-                    st.ip = st.public_ip.clone();
+-                }
+-            }
+-        }
+-    }
+-
+-    pub fn fetch_network_meta_for_server(&self, server: &ServerSpec) {
+-        let (summary, iface_type, vpn_name, lan_ip) = detect_local_interface();
+-        {
+-            let mut st = self.state.lock().unwrap();
+-            st.iface_summary = summary;
+-            st.iface_type = iface_type;
+-            st.vpn_name = vpn_name;
+-            st.lan_ip = lan_ip;
+-        }
+-        if self.apply_local_scope_meta(server) {
+-            return;
+-        }
+-        self.fetch_public_network_meta();
+-    }
+-
+-    fn fetch_public_network_meta(&self) {
+-        let agent = Self::build_agent(8);
+-        if let Ok(resp) =
+-            Self::apply_browser_headers(agent.get("https://speed.cloudflare.com/meta")).call()
+-        {
+-            if resp.status() == 200 {
+-                if let Some(raw) = read_bounded_string(resp.into_reader(), MAX_META_RESPONSE_BYTES)
+-                {
+-                    if let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) {
+-                        let asn_str = data
+-                            .get("asn")
+-                            .and_then(|v| {
+-                                v.as_u64()
+-                                    .map(|n| format!("AS{n}"))
+-                                    .or_else(|| v.as_str().map(|s| format!("AS{s}")))
+-                            })
+-                            .unwrap_or_default();
+-                        let isp = data
+-                            .get("asOrganization")
+-                            .and_then(|v| v.as_str())
+-                            .filter(|s| !s.is_empty())
+-                            .map(|s| s.to_string())
+-                            .unwrap_or_else(|| {
+-                                if asn_str.is_empty() {
+-                                    "Unknown ISP".to_string()
+-                                } else {
+-                                    asn_str.clone()
+-                                }
+-                            });
+-                        let loc_parts: Vec<&str> = ["city", "region", "country"]
+-                            .iter()
+-                            .filter_map(|k| data.get(*k).and_then(|v| v.as_str()))
+-                            .filter(|s| !s.is_empty())
+-                            .collect();
+-                        let location = if loc_parts.is_empty() {
+-                            "Unknown Location".to_string()
+-                        } else {
+-                            loc_parts.join(", ")
+-                        };
+-                        let country_cc = data
+-                            .get("country")
+-                            .and_then(|v| v.as_str())
+-                            .map(|s| s.trim().to_ascii_uppercase())
+-                            .filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+-                            .unwrap_or_default();
+-                        let (colo_code, colo_disp) = parse_colo_info(data.get("colo"));
+-                        let ip = data
+-                            .get("clientIp")
+-                            .and_then(|v| v.as_str())
+-                            .unwrap_or("Unknown")
+-                            .to_string();
+-
+-                        let clean_isp = strip_terminal_escapes(&isp, false).trim().to_string();
+-                        let clean_asn = strip_terminal_escapes(&asn_str, false).trim().to_string();
+-                        let clean_loc = strip_terminal_escapes(&location, false).trim().to_string();
+-                        let clean_ip = strip_terminal_escapes(&ip, false).trim().to_string();
+-                        let colo_code =
+-                            strip_terminal_escapes(&colo_code, false).trim().to_string();
+-                        let colo_disp =
+-                            strip_terminal_escapes(&colo_disp, false).trim().to_string();
+-
+-                        {
+-                            let mut st = self.state.lock().unwrap();
+-                            st.public_isp = clean_isp.clone();
+-                            st.public_asn = clean_asn.clone();
+-                            st.public_location = clean_loc.clone();
+-                            if !country_cc.is_empty() {
+-                                st.user_country = country_cc;
+-                            }
+-                            if !st.active_local_scope {
+-                                st.isp = clean_isp;
+-                                st.asn = clean_asn;
+-                                st.location = clean_loc;
+-                            }
+-                            st.cf_colo_code = colo_code.clone();
+-                            st.cf_colo_display = colo_disp.clone();
+-                            if st.edge_server.starts_with("speed.cloudflare.com") {
+-                                st.colo_code = colo_code;
+-                                st.colo_display = colo_disp;
+-                                st.edge_server = "speed.cloudflare.com (Anycast)".to_string();
+-                                st.tls_version = "TLS 1.3".to_string();
+-                            }
+-                        }
+-                        self.record_and_enrich_public_ip(&clean_ip);
+-                        return;
+-                    }
+-                }
+-            }
+-        }
+-
+-        if let Ok(resp) = agent.get("https://ipinfo.io/json").call() {
+-            if resp.status() == 200 {
+-                if let Some(raw) = read_bounded_string(resp.into_reader(), MAX_META_RESPONSE_BYTES)
+-                {
+-                    if let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) {
+-                        let org = data
+-                            .get("org")
+-                            .and_then(|v| v.as_str())
+-                            .unwrap_or("Unknown ISP");
+-                        let (asn_str, isp) = if org.starts_with("AS") && org.contains(' ') {
+-                            let mut parts = org.splitn(2, ' ');
+-                            (
+-                                parts.next().unwrap_or("").to_string(),
+-                                parts.next().unwrap_or(org).to_string(),
+-                            )
+-                        } else {
+-                            (String::new(), org.to_string())
+-                        };
+-                        let loc_parts: Vec<&str> = ["city", "region", "country"]
+-                            .iter()
+-                            .filter_map(|k| data.get(*k).and_then(|v| v.as_str()))
+-                            .filter(|s| !s.is_empty())
+-                            .collect();
+-                        let location = if loc_parts.is_empty() {
+-                            "Unknown".to_string()
+-                        } else {
+-                            loc_parts.join(", ")
+-                        };
+-                        let (colo_code, colo_disp) = parse_colo_info(Some(
+-                            &serde_json::Value::String("Fallback".to_string()),
+-                        ));
+-                        let ip = data
+-                            .get("ip")
+-                            .and_then(|v| v.as_str())
+-                            .unwrap_or("Unknown")
+-                            .to_string();
+-
+-                        let country_cc = data
+-                            .get("country")
+-                            .and_then(|v| v.as_str())
+-                            .map(|s| s.trim().to_ascii_uppercase())
+-                            .filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+-                            .unwrap_or_default();
+-                        let clean_isp = strip_terminal_escapes(&isp, false).trim().to_string();
+-                        let clean_asn = strip_terminal_escapes(&asn_str, false).trim().to_string();
+-                        let clean_loc = strip_terminal_escapes(&location, false).trim().to_string();
+-                        let clean_ip = strip_terminal_escapes(&ip, false).trim().to_string();
+-
+-                        {
+-                            let mut st = self.state.lock().unwrap();
+-                            st.public_isp = clean_isp.clone();
+-                            st.public_asn = clean_asn.clone();
+-                            st.public_location = clean_loc.clone();
+-                            if !country_cc.is_empty() {
+-                                st.user_country = country_cc;
+-                            }
+-                            if !st.active_local_scope {
+-                                st.isp = clean_isp;
+-                                st.asn = clean_asn;
+-                                st.location = clean_loc;
+-                            }
+-                            st.cf_colo_code = colo_code.clone();
+-                            st.cf_colo_display = colo_disp.clone();
+-                            if st.edge_server.starts_with("speed.cloudflare.com") {
+-                                st.colo_code = colo_code;
+-                                st.colo_display = colo_disp;
+-                                st.tls_version = "TLS 1.3".to_string();
+-                            }
+-                        }
+-                        self.record_and_enrich_public_ip(&clean_ip);
+-                        return;
+-                    }
+-                }
+-            }
+-        }
+-
+-        let mut st = self.state.lock().unwrap();
+-        if !st.active_local_scope && st.isp == "Detecting ISP..." {
+-            st.isp = "Unavailable".to_string();
+-            st.location = "Unknown".to_string();
+-        }
+-    }
+-
+-    /// Lightweight country-code lookup via Cloudflare `/meta` for geo-aware `--fastest` shortlisting.
+-    pub fn fetch_user_country_code() -> Option<String> {
+-        let agent = Self::build_agent(3);
+-        let resp = Self::apply_browser_headers(agent.get("https://speed.cloudflare.com/meta"))
+-            .call()
+-            .ok()?;
+-        if resp.status() != 200 {
+-            return None;
+-        }
+-        let raw = read_bounded_string(resp.into_reader(), MAX_META_RESPONSE_BYTES)?;
+-        let data: serde_json::Value = serde_json::from_str(&raw).ok()?;
+-        data.get("country")
+-            .and_then(|v| v.as_str())
+-            .map(|s| s.trim().to_ascii_uppercase())
+-            .filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+-    }
+-
+-    #[allow(dead_code)]
+-    pub fn run_test_with_server(
+-        &self,
+-        server: &ServerSpec,
+-        down_bytes: u64,
+-        up_bytes: u64,
+-    ) -> Result<TestResult, TestError> {
+-        let opts = TestOptions {
+-            duration_secs: 8,
+-            streams: None,
+-            max_down_bytes: down_bytes,
+-            max_up_bytes: up_bytes,
+-            explicit_max_bytes: true,
+-            download_only: server.is_download_only(),
+-            bufferbloat_mode: false,
+-            plan_down_mbps: None,
+-            plan_up_mbps: None,
+-        };
+-        self.run_test_with_options(server, opts)
+-    }
+-
+-    pub fn run_test_with_options(
+-        &self,
+-        server: &ServerSpec,
+-        opts: TestOptions,
+-    ) -> Result<TestResult, TestError> {
+-        match self.run_server_test(server, opts) {
+-            Ok(res) => Ok(res),
+-            Err(TestError::Cancelled) => Err(TestError::Cancelled),
+-            Err(e) if server.is_cloudflare() => {
+-                if matches!(e, TestError::Permission(_)) || e.to_string().contains("403") {
+-                    let fallback = ServerSpec {
+-                        id: "hetzner-nbg1".to_string(),
+-                        name: "Hetzner Nuremberg (Fallback)".to_string(),
+-                        country: "DE".to_string(),
+-                        continent: Some("EU".to_string()),
+-                        location: "Nuremberg, DE".to_string(),
+-                        provider: ProviderKind::StaticHttp,
+-                        trust: TrustTier::Verified,
+-                        host: "nbg1-speed.hetzner.com".to_string(),
+-                        ping_url: "https://nbg1-speed.hetzner.com/".to_string(),
+-                        down_url: "https://nbg1-speed.hetzner.com/1GB.bin".to_string(),
+-                        up_url: "https://postman-echo.com/post".to_string(),
+-                        capacity: Some("10G".to_string()),
+-                        token: None,
+-                    };
+-                    self.run_server_test(&fallback, opts)
+-                } else {
+-                    Err(e)
+-                }
+-            }
+-            Err(e) => Err(e),
+-        }
+-    }
+-
+-    fn run_server_test(
+-        &self,
+-        server: &ServerSpec,
+-        opts: TestOptions,
+-    ) -> Result<TestResult, TestError> {
+-        if let Err(reason) = validate_remote_server_ssrf(server) {
+-            return Err(TestError::Other(reason));
+-        }
++    pub fn run(&self, opts: TestOptions) -> Result<TestResult, TestError> {
+         let agent = Self::build_agent(8);
+         {
+             let mut st = self.state.lock().unwrap();
+             st.phase = TestPhase::Ping;
+-            st.status = if server.is_cloudflare() {
+-                "Measuring latency (ping)...".to_string()
+-            } else {
+-                format!("{} — Measuring latency...", server.name)
+-            };
+             st.progress = 0.12;
+             st.live_ping_samples.clear();
+             st.live_loaded_lat_samples.clear();
+@@ -686,113 +281,33 @@
+             st.live_phase_remaining_secs = 0.0;
+             st.live_ping_done = 0;
+             st.live_ping_total = 16;
+-            st.edge_server = server.edge_label();
+-            st.tls_version = if server.down_url.starts_with("http://") {
+-                "Plaintext".to_string()
+-            } else if server.is_cloudflare() {
+-                "TLS 1.3".to_string()
+-            } else {
+-                "TLS (rustls)".to_string()
+-            };
+-            if !server.is_cloudflare() {
+-                st.colo_code = server.country.clone();
+-                st.colo_display = server.colo_label();
+-            }
+-        }
+-
+-        let do_ping_req = |ag: &ureq::Agent,
+-                           req_timeout: Option<Duration>|
+-         -> Result<(Option<String>, Option<f64>), TestError> {
+-            let call_req = |use_head: bool| -> Result<ureq::Response, Box<ureq::Error>> {
+-                let mut req = match server.provider {
+-                    ProviderKind::Cloudflare => {
+-                        Self::apply_browser_headers(ag.get(&server.ping_url))
+-                    }
+-                    ProviderKind::LibreSpeed => ag
+-                        .get(&server.ping_url)
+-                        .set("User-Agent", USER_AGENT_BROWSER),
+-                    ProviderKind::Blip => ag
+-                        .get(&server.ping_url)
+-                        .set("User-Agent", &format!("blip/{VERSION}")),
+-                    ProviderKind::StaticHttp if use_head => ag
+-                        .head(&server.ping_url)
+-                        .set("User-Agent", &format!("blip/{VERSION}")),
+-                    ProviderKind::StaticHttp => ag
+-                        .get(&server.ping_url)
+-                        .set("User-Agent", &format!("blip/{VERSION}"))
+-                        .set("Range", "bytes=0-0"),
+-                };
+-                req = apply_server_token(req, server.token.as_deref());
++        }
++
++        let do_ping_req =
++            |ag: &ureq::Agent, req_timeout: Option<Duration>| -> Result<Option<f64>, TestError> {
++                let mut req = Self::apply_browser_headers(ag.get(PING));
+                 if let Some(t) = req_timeout {
+                     req = req.timeout(t);
+                 }
+-                req.call().map_err(Box::new)
++                let resp = req.call().map_err(|e| TestError::Other(e.to_string()))?;
++                if resp.status() != 200 {
++                    return Err(TestError::Other(format!("HTTP {}", resp.status())));
++                }
++                let server_timing_ms = resp
++                    .header("server-timing")
++                    .and_then(parse_server_timing_ms);
++                // Bound drain to 4 KB so Range-ignoring static mirrors never pull full files on ping.
++                let _ = std::io::copy(&mut resp.into_reader().take(4096), &mut std::io::sink());
++
++                Ok(server_timing_ms)
+             };
+-            let resp = match call_req(false) {
+-                Ok(r) => r,
+-                Err(e)
+-                    if server.provider == ProviderKind::StaticHttp
+-                        && matches!(*e, ureq::Error::Status(405 | 416 | 501, _)) =>
+-                {
+-                    call_req(true).map_err(|e| match *e {
+-                        ureq::Error::Status(401, _) => TestError::Permission(
+-                            "HTTP 401 Unauthorized (pass --token <CODE> or set BLIP_SERVER_TOKEN)"
+-                                .to_string(),
+-                        ),
+-                        ureq::Error::Status(403, _) => {
+-                            TestError::Permission("HTTP 403".to_string())
+-                        }
+-                        ureq::Error::Status(code, _) => TestError::Other(format!("HTTP {code}")),
+-                        other => TestError::Other(other.to_string()),
+-                    })?
+-                }
+-                Err(e) => match *e {
+-                    ureq::Error::Status(401, _) => {
+-                        return Err(TestError::Permission(
+-                            "HTTP 401 Unauthorized (pass --token <CODE> or set BLIP_SERVER_TOKEN)"
+-                                .to_string(),
+-                        ));
+-                    }
+-                    ureq::Error::Status(403, _) => {
+-                        return Err(TestError::Permission("HTTP 403".to_string()));
+-                    }
+-                    ureq::Error::Status(code, _) => {
+-                        return Err(TestError::Other(format!("HTTP {code}")));
+-                    }
+-                    other => return Err(TestError::Other(other.to_string())),
+-                },
+-            };
+-            let cf_ray = resp.header("cf-ray").map(|s| s.to_string());
+-            let server_timing_ms = resp
+-                .header("server-timing")
+-                .and_then(parse_server_timing_ms);
+-            // Bound drain to 4 KB so Range-ignoring static mirrors never pull full files on ping.
+-            let _ = std::io::copy(&mut resp.into_reader().take(4096), &mut std::io::sink());
+-            Ok((cf_ray, server_timing_ms))
+-        };
+-
+-        // Warmup on the SAME agent so probe 0 reuses the warm HTTP/1.1 keep-alive TLS socket
+-        // (and still propagates HTTP 403 for Hetzner fallback).
+-        let (warmup_ray, _) = do_ping_req(&agent, None)?;
+-        if let Some(ray) = warmup_ray {
+-            if server.is_cloudflare() {
+-                self.update_cf_ray_colo(Some(&ray));
+-            }
+-        }
+-
++        do_ping_req(&agent, None)?;
+         const HTTP_PING_PROBES: usize = 16;
+         const IDLE_PING_PACE_MS: u64 = 50;
+ 
+-        // Start wire-level packet-loss probes concurrently with idle HTTP pings:
+-        // - Cloudflare: RFC 5389 UDP STUN (`stun.cloudflare.com:3478`, 200/400 packets for
+-        //   0.5%/0.25% precision on the real UDP data plane), falling back to OS ICMP then HTTP.
+-        // - Other servers: OS ICMP (`IcmpSendEcho` on Windows, `ping` on Unix, 50/100 probes)
+-        //   falling back to HTTP.
+-        let icmp_t0 = Instant::now();
+-        let icmp_count: u32 = if opts.bufferbloat_mode { 100 } else { 50 };
+-        let ping_host =
+-            extract_ping_host(&server.host).or_else(|| extract_ping_host(&server.ping_url));
+-        let udp_handle = if server.is_cloudflare() && !self.is_cancelled() {
++        let loss_t0 = Instant::now();
++
++        let udp_handle = if opts.bufferbloat_mode && !self.is_cancelled() {
+             let cancel = self.cancel_flag.clone();
+             let count = if opts.bufferbloat_mode { 400 } else { 200 };
+             let interval_ms = if opts.bufferbloat_mode { 15 } else { 20 };
+@@ -802,15 +317,6 @@
+         } else {
+             None
+         };
+-        let icmp_handle = if !server.is_cloudflare() && !self.is_cancelled() {
+-            ping_host.clone().map(|host| {
+-                let cancel = self.cancel_flag.clone();
+-                std::thread::spawn(move || measure_icmp_loss(&host, icmp_count, &cancel))
+-            })
+-        } else {
+-            None
+-        };
+-
+         let ping_http_t0 = Instant::now();
+         let mut pings: Vec<f64> = Vec::with_capacity(HTTP_PING_PROBES);
+         let mut failed_probes: usize = 0;
+@@ -821,14 +327,11 @@
+                 if let Some(h) = udp_handle {
+                     let _ = h.join();
+                 }
+-                if let Some(h) = icmp_handle {
+-                    let _ = h.join();
+-                }
+                 return Err(TestError::Cancelled);
+             }
+             let t0 = Instant::now();
+             match do_ping_req(&agent, Some(Duration::from_secs(2))) {
+-                Ok((_, server_ms)) => {
++                Ok(server_ms) => {
+                     let raw_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                     let ms = match server_ms {
+                         Some(srv) if srv >= 0.0 && srv < raw_ms => (raw_ms - srv).max(0.1),
+@@ -857,9 +360,6 @@
+                     if let Some(h) = udp_handle {
+                         let _ = h.join();
+                     }
+-                    if let Some(h) = icmp_handle {
+-                        let _ = h.join();
+-                    }
+                     return Err(TestError::Permission(msg));
+                 }
+                 Err(e) => {
+@@ -898,20 +398,13 @@
+             if let Some(h) = udp_handle {
+                 let _ = h.join();
+             }
+-            if let Some(h) = icmp_handle {
+-                let _ = h.join();
+-            }
+             return Err(last_ping_err
+                 .unwrap_or_else(|| TestError::Other("All latency probes failed".to_string())));
+         };
+         let ping_http_ms = ping_http_t0.elapsed().as_millis() as u64;
+ 
+-        // Collect wire-level packet loss with clean fallback: UDP STUN -> OS ICMP -> HTTP.
+         let (packet_loss_pct, loss_source) = if self.is_cancelled() {
+             if let Some(h) = udp_handle {
+-                let _ = h.join();
+-            }
+-            if let Some(h) = icmp_handle {
+                 let _ = h.join();
+             }
+             return Err(TestError::Cancelled);
+@@ -925,40 +418,13 @@
+             if self.is_cancelled() {
+                 return Err(TestError::Cancelled);
+             }
+-            let udp_usable = udp_loss.is_some_and(|l| !(l >= 99.9 && http_loss_pct < 100.0));
+-            if udp_usable {
+-                resolve_idle_packet_loss(udp_loss, None, http_loss_pct)
+-            } else {
+-                // UDP 3478 was blocked or unreachable — fall back to OS ICMP before HTTP.
+-                let icmp_loss = ping_host.as_deref().and_then(|host| {
+-                    {
+-                        let mut st = self.state.lock().unwrap();
+-                        st.status = "Measuring packet loss (ICMP fallback)...".to_string();
+-                    }
+-                    measure_icmp_loss(host, icmp_count, &self.cancel_flag)
+-                });
+-                if self.is_cancelled() {
+-                    return Err(TestError::Cancelled);
+-                }
+-                resolve_idle_packet_loss(udp_loss, icmp_loss, http_loss_pct)
+-            }
+-        } else if let Some(h) = icmp_handle {
+-            if !h.is_finished() {
+-                let mut st = self.state.lock().unwrap();
+-                st.status = "Measuring packet loss (ICMP)...".to_string();
+-                st.progress = 0.28;
+-            }
+-            let icmp_loss = h.join().ok().flatten();
+-            if self.is_cancelled() {
+-                return Err(TestError::Cancelled);
+-            }
+-            resolve_idle_packet_loss(None, icmp_loss, http_loss_pct)
++
++            resolve_idle_packet_loss(udp_loss, None, http_loss_pct)
+         } else {
+             (http_loss_pct, "http".to_string())
+         };
+-        let icmp_ms = icmp_t0.elapsed().as_millis() as u64;
+-        let use_loaded_udp_loss = server.is_cloudflare() && loss_source == "udp";
+-
++        let loss_probe_ms = loss_t0.elapsed().as_millis() as u64;
++        let use_loaded_udp_loss = loss_source == "udp";
+         {
+             let mut st = self.state.lock().unwrap();
+             st.ping_val = format!("{ping_ms:.1}");
+@@ -2907,7 +2373,6 @@
+ 
+ impl LoadedLatencyProbe {
+     fn start(
+-        server: &ServerSpec,
+         runner: SpeedTestRunner,
+         is_download: bool,
+         interval_ms: u64,
+@@ -2938,61 +2403,26 @@
+             let warmup_bg = warmup_ms.clone();
+             let rx_bg = shared_rx.clone();
+             let runner_bg = runner.clone();
+-            let ping_url = server.ping_url.clone();
+-            let provider = server.provider;
+-            let token = server.token.clone();
+ 
+             active_bg.fetch_add(1, Ordering::Relaxed);
+             handles.push(std::thread::spawn(move || {
+                 // 5s timeout captures severe Grade-F spikes (2-4.5s) instead of silently dropping them.
+                 let ag = SpeedTestRunner::build_agent(5);
+-                let call_probe = |use_head: bool| -> Result<ureq::Response, Box<ureq::Error>> {
+-                    let req = match provider {
+-                        ProviderKind::Cloudflare => {
+-                            SpeedTestRunner::apply_browser_headers(ag.get(&ping_url))
+-                        }
+-                        ProviderKind::LibreSpeed => {
+-                            ag.get(&ping_url).set("User-Agent", USER_AGENT_BROWSER)
+-                        }
+-                        ProviderKind::Blip => ag
+-                            .get(&ping_url)
+-                            .set("User-Agent", &format!("blip/{VERSION}")),
+-                        ProviderKind::StaticHttp if use_head => ag
+-                            .head(&ping_url)
+-                            .set("User-Agent", &format!("blip/{VERSION}")),
+-                        ProviderKind::StaticHttp => ag
+-                            .get(&ping_url)
+-                            .set("User-Agent", &format!("blip/{VERSION}"))
+-                            .set("Range", "bytes=0-0"),
+-                    };
+-                    apply_server_token(req, token.as_deref())
++
++                let call_probe = || {
++                    SpeedTestRunner::apply_browser_headers(ag.get(PING))
+                         .call()
+-                        .map_err(Box::new)
++                        .ok()
++                        .filter(|r| r.status() == 200)
++                        .ok_or(())
+                 };
+-                let mut static_use_head = false;
+-                let warmed = match call_probe(false) {
+-                    Ok(resp) => {
++                let warmed = match call_probe() {
++                    Ok(resp) if resp.status() == 200 => {
+                         let _ =
+                             std::io::copy(&mut resp.into_reader().take(4096), &mut std::io::sink());
+                         true
+                     }
+-                    Err(e)
+-                        if provider == ProviderKind::StaticHttp
+-                            && matches!(*e, ureq::Error::Status(405 | 416 | 501, _)) =>
+-                    {
+-                        static_use_head = true;
+-                        match call_probe(true) {
+-                            Ok(resp) => {
+-                                let _ = std::io::copy(
+-                                    &mut resp.into_reader().take(4096),
+-                                    &mut std::io::sink(),
+-                                );
+-                                true
+-                            }
+-                            Err(_) => false,
+-                        }
+-                    }
+-                    Err(_) => false,
++                    _ => false,
+                 };
+ 
+                 loop {
+@@ -3007,8 +2437,8 @@
+                         break;
+                     }
+                     let t0 = Instant::now();
+-                    let sample_ms = match call_probe(static_use_head) {
+-                        Ok(resp) => {
++                    let sample_ms = match call_probe() {
++                        Ok(resp) if resp.status() == 200 => {
+                             let server_ms = resp
+                                 .header("server-timing")
+                                 .and_then(parse_server_timing_ms);
+@@ -3023,7 +2453,7 @@
+                             };
+                             Some(ms)
+                         }
+-                        Err(_) => {
++                        _ => {
+                             let probe_dur = t0.elapsed();
+                             if warmed
+                                 && probe_dur >= Duration::from_millis(4500)

@@ -34,6 +34,7 @@ struct DashboardView: View {
 
     @AppStorage("dashboardSelectedTab") private var selectedTab = "monitoring"
     @ObservedObject private var network = NetworkConnectionStore.shared
+    @ObservedObject private var speedTest = SpeedTestService.shared
     @State private var selectedDetail: MetricDetail?
     @State private var headerHeight: CGFloat = 0
     @State private var measuredContent: DashboardContentSize?
@@ -193,6 +194,12 @@ struct DashboardView: View {
     @ViewBuilder
     private func detailBubble(_ detail: MetricDetail, anchor: CGRect, panelSize: CGSize) -> some View {
         switch detail {
+        case .speedTest:
+            SpeedTestBubble(anchor: anchor, panelSize: panelSize, service: speedTest) {
+                selectedDetail = nil
+                SettingsNavigation.shared.speedHistoryRequest = UUID()
+                onOpenSettings(.speedTest)
+            }
         case .network:
             if let connection = network.connection {
                 NetworkDetailsBubble(
@@ -443,13 +450,18 @@ struct DashboardView: View {
                 value: formatRate(store.download),
                 badge: network.connection?.kind.title ?? "…",
                 density: settings.dashboardDensity,
-                badgeAction: (.network, { selectedDetail = .network })
+                badgeAction: (.network, { selectedDetail = .network }),
+                speedAction: { selectedDetail = .speedTest }, testing: speedTest.running
             ) {
                 NetworkChart(download: store.networkDownloadHistory, upload: store.networkUploadHistory)
             } footer: {
-                HStack(spacing: 14) {
-                    Text("↑  \(formatRate(store.upload))")
-                    Text("↓  \(formatRate(store.download))")
+                if speedTest.running {
+                    Text(StatsL10n.text("speed.traffic")).minimumScaleFactor(0.72)
+                } else {
+                    HStack(spacing: 14) {
+                        Text("↑  \(formatRate(store.upload))")
+                        Text("↓  \(formatRate(store.download))")
+                    }
                 }
             }
         case .fan:
