@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 enum StatusBarStaticLogo: String, CaseIterable, Identifiable {
     case orbit, link, pinwheel, meters, prism
@@ -35,52 +36,39 @@ enum StatusBarStaticLogo: String, CaseIterable, Identifiable {
         return NSBitmapImageRep(data: data)?.cgImage
     }()
 
-    private static let images: [Self: NSImage] = Dictionary(uniqueKeysWithValues:
-        allCases.compactMap { logo in logo.renderImage().map { (logo, $0) } }
-    )
+    // Scale each icon by its visible artwork, including SF Symbols with alignment padding.
+    // Keep the larger picker preview independent of the menu-bar font.
+    private static let previewSide: CGFloat = 26
+    private static func side(for font: StatusBarFontSize) -> CGFloat { font.pointSize + 7 }
 
-    func makeImage() -> NSImage? { Self.images[self] }
+    private static let images: [Self: [CGFloat: NSImage]] = {
+        let sizes = StatusBarFontSize.allCases.map { side(for: $0) } + [previewSide]
+        var result: [Self: [CGFloat: NSImage]] = [:]
+        for logo in allCases {
+            guard let source = logo.sourceImage(), let artwork = croppedArtwork(source) else { continue }
+            for size in sizes {
+                result[logo, default: [:]][size] = logo.render(artwork, side: size)
+            }
+        }
+        return result
+    }()
 
-    private func renderImage() -> NSImage? {
+    func makeImage(for font: StatusBarFontSize = .standard) -> NSImage? {
+        Self.images[self]?[Self.side(for: font)]
+    }
+
+    var previewImage: NSImage? { Self.images[self]?[Self.previewSide] }
+
+    private func sourceImage() -> CGImage? {
         if let index = atlasIndex {
             guard let atlas = Self.atlas else { return nil }
-            let cellWidth = atlas.width / 3
-            let cellHeight = atlas.height / 2
-            guard let cell = atlas.cropping(to: CGRect(
-                x: (index % 3) * cellWidth, y: (index / 3) * cellHeight,
-                width: cellWidth, height: cellHeight
-            )) else { return nil }
-            // Normalize transparent atlas padding once, keeping every mark's
-            // aspect ratio and crisp negative space at menu-bar scale.
-            let bitmap = NSBitmapImageRep(cgImage: cell)
-            var left = cell.width, top = cell.height, right = -1, bottom = -1
-            for y in 0..<cell.height {
-                for x in 0..<cell.width {
-                    guard (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 else { continue }
-                    left = min(left, x); right = max(right, x)
-                    top = min(top, y); bottom = max(bottom, y)
-                }
-            }
-            guard right >= left, bottom >= top,
-                  let cropped = cell.cropping(to: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)) else { return nil }
-            let side = CGFloat(max(cropped.width, cropped.height))
-            let size = NSSize(width: 18 * CGFloat(cropped.width) / side, height: 18 * CGFloat(cropped.height) / side)
-            // AppKit masks template art on every status item snapshot. Keep
-            // the native point size but do the atlas resampling just once.
-            let width = Int(ceil(size.width * 2))
-            let height = Int(ceil(size.height * 2))
-            guard let context = CGContext(data: nil, width: width, height: height,
-                                          bitsPerComponent: 8, bytesPerRow: 0,
-                                          space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-            context.interpolationQuality = .high
-            context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
-            guard let raster = context.makeImage() else { return nil }
-            let image = NSImage(cgImage: raster, size: size)
-            image.isTemplate = true
-            image.accessibilityDescription = title
-            return image
+            let width = atlas.width / 3
+            let height = atlas.height / 2
+            return atlas.cropping(to: CGRect(
+                x: (index % 3) * width, y: (index / 3) * height, width: width, height: height
+            ))
         }
+
         let symbol: String
         switch self {
         case .leaf: symbol = "leaf.fill"
@@ -88,9 +76,50 @@ enum StatusBarStaticLogo: String, CaseIterable, Identifiable {
         case .pulse: symbol = "waveform.path.ecg"
         default: return nil
         }
-        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: 17, weight: .medium)) else { return nil }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 64, weight: .medium))
+        return image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    private static func croppedArtwork(_ source: CGImage) -> CGImage? {
+        // Inspect alpha bytes directly to avoid creating an NSColor for every source pixel.
+        let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let bitmap = CGContext(data: nil, width: source.width, height: source.height,
+                                     bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format),
+              let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        bitmap.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+        var left = source.width, top = source.height, right = -1, bottom = -1
+        withExtendedLifetime(bitmap) {
+            for y in 0..<source.height {
+                let row = pixels.advanced(by: y * bitmap.bytesPerRow)
+                for x in 0..<source.width where row[x * 4 + 3] > 12 {
+                    left = min(left, x)
+                    right = max(right, x)
+                    top = min(top, y)
+                    bottom = max(bottom, y)
+                }
+            }
+        }
+        guard right >= left, bottom >= top else { return nil }
+        return source.cropping(to: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1))
+    }
+
+    private func render(_ artwork: CGImage, side: CGFloat) -> NSImage? {
+        let scale = side * 2 / CGFloat(max(artwork.width, artwork.height))
+        let width = max(1, Int((CGFloat(artwork.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(artwork.height) * scale).rounded()))
+        guard let context = CGContext(data: nil, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(artwork, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let raster = context.makeImage() else { return nil }
+        let size = NSSize(width: CGFloat(width) / 2, height: CGFloat(height) / 2)
+        let image = NSImage(cgImage: raster, size: size)
         image.isTemplate = true
+        image.accessibilityDescription = title
         return image
     }
 }
@@ -175,103 +204,133 @@ enum StatusBarRunner: String, CaseIterable, Identifiable {
 }
 
 /// Renders bundled RunCatNeo and RunnerGallery sprite sheets. Monochrome
-/// runners use menu-bar template rendering; color runners retain their artwork.
+/// runners cache both menu-bar colors. Color runners retain their artwork.
 /// See THIRD_PARTY_NOTICES.md for Apache-2.0 attribution.
 final class StatusBarLogoAnimator {
     private static let artworkHeight: CGFloat = 20
-    // Replacing a native status-item image asks AppKit to redraw its menu-bar
-    // replicas. Keep the runner deliberately low-rate to avoid turning the
-    // animation into a CPU-feedback loop while retaining visible motion.
-    private static let minimumFramesPerSecond: Double = 4
-    private static let fixedFramesPerSecond: Double = 6
-    private static let maximumFramesPerSecond: Double = 8
+    static func framesPerSecond(cpuUsage: Double, acceleratesWithCPU: Bool, powerSaving: Bool) -> Double {
+        if powerSaving { return 6 }
+        guard acceleratesWithCPU else { return 8 }
+        // Preserve the original low-load curve, then ramp from 8 to 12 FPS.
+        if cpuUsage <= 20 { return max(6, cpuUsage * 0.4) }
+        return min(12, 8 + (cpuUsage - 20) * 4 / 30)
+    }
 
-    private let onFrameChange: (NSImage?) -> Void
+    private let onFrameChange: (NSImage) -> Void
     private let frames: [NSImage]
-    private let isAnimated: Bool
-    private let acceleratesWithCPU: Bool
+    private let runnerLayer: StatusBarRunnerLayer?
+    private weak var button: NSStatusBarButton?
+    private var observers: Set<AnyCancellable> = []
+    private var combined = false
     private var frameIndex = 0
     private var timer: Timer?
-    private var frameInterval: TimeInterval?
-    private var awaitingFirstCPUSample = true
+    private var frameRate = 8.0
     private var isPaused = false
-    private var latestCPUUsage = 0.0
+    private var usesLayer = false
+    private let isAnimated: Bool
 
-    init(
-        runner: StatusBarRunner,
-        animated: Bool,
-        acceleratesWithCPU: Bool,
-        cpuUsage: Double,
-        onFrameChange: @escaping (NSImage?) -> Void
-    ) {
+    var currentFrame: NSImage? { frames.indices.contains(frameIndex) ? frames[frameIndex] : nil }
+
+    init(runner: StatusBarRunner, animated: Bool, button: NSStatusBarButton,
+         onFrameChange: @escaping (NSImage) -> Void) {
+        self.button = button
         self.onFrameChange = onFrameChange
         frames = Self.makeFrames(for: runner)
-        isAnimated = animated
-        self.acceleratesWithCPU = acceleratesWithCPU
-
-        renderCurrentFrame()
-        setCPUUsage(cpuUsage)
+        runnerLayer = animated ? StatusBarRunnerLayer(frames: frames, template: runner.usesTemplateRendering) : nil
+        isAnimated = animated && frames.count > 1
+        guard isAnimated else { return }
+        button.wantsLayer = true
+        observeLayout(button)
     }
 
-    deinit {
-        timer?.invalidate()
-    }
+    deinit { timer?.invalidate() }
 
-    /// CPU acceleration keeps RunCat-like responsive motion between 4 and
-    /// 8 fps. When disabled, the runner remains animated at a predictable,
-    /// lower-cost 6 fps instead of becoming static.
-    func setCPUUsage(_ cpuUsage: Double) {
-        latestCPUUsage = cpuUsage
-        guard !isPaused, isAnimated, frames.count > 1 else { return }
-        let framesPerSecond: Double
-        if acceleratesWithCPU {
-            let speed: Double
-            if awaitingFirstCPUSample, cpuUsage <= 0 {
-                speed = 6
-            } else {
-                awaitingFirstCPUSample = false
-                speed = max(1, min(20, cpuUsage / 5))
-            }
-            let requestedFramesPerSecond = speed / 0.5
-            framesPerSecond = min(
-                Self.maximumFramesPerSecond,
-                max(Self.minimumFramesPerSecond, requestedFramesPerSecond)
-            )
-        } else {
-            awaitingFirstCPUSample = false
-            framesPerSecond = Self.fixedFramesPerSecond
-        }
-        let interval = 1 / framesPerSecond
-        guard frameInterval == nil || abs((frameInterval ?? interval) - interval) > 0.002 else { return }
-        frameInterval = interval
-        timer?.invalidate()
-
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            self?.advanceFrame()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+    func updateSpeed(cpuUsage: Double, acceleratesWithCPU: Bool, powerSaving: Bool) {
+        let rate = Self.framesPerSecond(
+            cpuUsage: cpuUsage, acceleratesWithCPU: acceleratesWithCPU, powerSaving: powerSaving
+        )
+        guard frameRate != rate else { return }
+        frameRate = rate
+        updatePlayback()
     }
 
     func setPaused(_ paused: Bool) {
         guard isPaused != paused else { return }
         isPaused = paused
-        timer?.invalidate()
-        timer = nil
-        frameInterval = nil
-        if !paused {
-            setCPUUsage(latestCPUUsage)
+        updatePlayback()
+    }
+
+    private func observeLayout(_ button: NSStatusBarButton) {
+        let center = NotificationCenter.default
+        let workspace = NSWorkspace.shared.notificationCenter
+        let changes = [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                       NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification]
+            .map { center.publisher(for: $0) }
+        Publishers.MergeMany(changes)
+            .filter { [weak button] event in
+                guard let window = event.object as? NSWindow else { return false }
+                return window === button?.window
+            }
+            .merge(with: center.publisher(for: NSApplication.didChangeScreenParametersNotification),
+                   workspace.publisher(for: NSWorkspace.activeSpaceDidChangeNotification),
+                   workspace.publisher(for: NSWorkspace.didWakeNotification),
+                   workspace.publisher(for: NSWorkspace.screensDidWakeNotification))
+            .map { _ in () }
+            .merge(with: button.publisher(for: \.effectiveAppearance).map { _ in () },
+                   button.publisher(for: \.layer).map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.refreshLayout() }
+            .store(in: &observers)
+    }
+
+    func layout(combined: Bool) {
+        self.combined = combined
+        refreshLayout()
+    }
+
+    private func refreshLayout() {
+        guard let button, let frame = frames.first, isAnimated else { return }
+        let imageRect = button.cell?.imageRect(forBounds: button.bounds) ?? .zero
+        if let runnerLayer, let host = button.layer, let window = button.window, !imageRect.isEmpty {
+            let slot = combined ? StatusBarFrameCache.logoRect(in: imageRect, size: frame.size) : imageRect
+            let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            runnerLayer.attach(to: host, rect: slot, scale: window.backingScaleFactor, dark: dark)
+            if !usesLayer {
+                timer?.invalidate()
+                timer = nil
+                usesLayer = true
+                if frameIndex != 0 {
+                    frameIndex = 0
+                    onFrameChange(frame)
+                }
+            }
+            runnerLayer.setFrameRate(isPaused ? 0 : frameRate)
+        } else {
+            if usesLayer { runnerLayer?.detach() }
+            usesLayer = false
+            updatePlayback()
         }
     }
 
-    private func advanceFrame() {
-        guard !frames.isEmpty else { return }
-        frameIndex = (frameIndex + 1) % frames.count
-        renderCurrentFrame()
-    }
-
-    private func renderCurrentFrame() {
-        onFrameChange(frames.indices.contains(frameIndex) ? frames[frameIndex] : nil)
+    private func updatePlayback() {
+        guard isAnimated else { return }
+        if usesLayer {
+            runnerLayer?.setFrameRate(isPaused ? 0 : frameRate)
+            return
+        }
+        // Fall back to the cached native frames if the backing layer is unavailable.
+        let interval = 1 / frameRate
+        if !isPaused, let timer, abs(timer.timeInterval - interval) <= 0.002 { return }
+        timer?.invalidate()
+        timer = nil
+        guard !isPaused else { return }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.frameIndex = (self.frameIndex + 1) % self.frames.count
+            self.onFrameChange(self.frames[self.frameIndex])
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     private static func makeFrames(for runner: StatusBarRunner) -> [NSImage] {
@@ -311,8 +370,18 @@ final class StatusBarLogoAnimator {
                 .draw(in: NSRect(x: 0, y: 0, width: artworkWidth, height: artworkHeight))
             frame.unlockFocus()
             frame.isTemplate = runner.usesTemplateRendering
-            return frame
+            return Self.cachedFrame(frame)
         }
+    }
+
+    static func cachedFrame(_ frame: NSImage) -> NSImage {
+        guard frame.isTemplate else { return frame }
+        let bounds = NSRect(origin: .zero, size: frame.size)
+        return StatusBarBitmap.image(size: frame.size) { name in
+            frame.draw(in: bounds, from: .zero, operation: .copy, fraction: 1)
+            (name == .darkAqua ? NSColor.white : NSColor.black).setFill()
+            bounds.fill(using: .sourceIn)
+        } ?? frame
     }
 
     /// Sprite cells reserve transparent horizontal padding for animation

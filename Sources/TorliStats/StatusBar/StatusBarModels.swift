@@ -5,7 +5,6 @@ struct StatusBarLogoConfiguration: Equatable {
     let isAnimated: Bool
     let staticLogo: StatusBarStaticLogo
     let runner: StatusBarRunner
-    let acceleratesWithCPU: Bool
     let reduceMotion: Bool
 }
 

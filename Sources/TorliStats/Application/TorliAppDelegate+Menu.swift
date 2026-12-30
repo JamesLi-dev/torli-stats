@@ -2,8 +2,7 @@ import AppKit
 import SwiftUI
 
 extension TorliAppDelegate {
-    func showContextMenu() {
-        guard let button = statusItem.button else { return }
+    func showContextMenu(from button: NSStatusBarButton) {
         closePopover()
 
         let menu = NSMenu()

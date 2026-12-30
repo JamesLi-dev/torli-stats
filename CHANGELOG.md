@@ -4,6 +4,20 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-30
+
+### English
+
+- Menu bar animations now use less CPU. The icon and metrics stay together as one click target. On multiple displays, the active menu bar plays the animation while the others show a still frame.
+- With “Animate with CPU” enabled, the animation speeds up from 6 to 12 FPS, reaching 8 FPS at 20% CPU usage and 12 FPS at 50%. Fixed speed stays at 8 FPS, and power saving caps it at 6 FPS.
+- Static icons now scale with the menu bar font. The icon defaults to the left of the metrics, and your saved order is preserved.
+
+### 中文
+
+- 降低菜单栏动画的 CPU 占用。图标与监控指标保持在一起，点击任一位置都能打开面板。连接多台显示器时，当前活动屏幕的菜单栏播放动画，其他屏幕显示静态帧。
+- 开启「随 CPU 加速」后，动画从 6 FPS 逐步加速，CPU 使用率达到 20% 时为 8 FPS，达到 50% 时为 12 FPS。关闭该选项时固定为 8 FPS，节能时固定为 6 FPS。
+- 统一静态图标的大小比例，随菜单栏字号调整。图标默认显示在监控指标左侧，保留已自定义的排列顺序。
+
 ## [2.0.3] - 2026-12-30
 
 ### English

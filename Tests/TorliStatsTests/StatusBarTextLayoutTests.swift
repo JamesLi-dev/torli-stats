@@ -3,6 +3,30 @@ import XCTest
 @testable import TorliStats
 
 final class StatusBarTextLayoutTests: XCTestCase {
+    func testLogoDefaultsToFirstWithoutReorderingSavedMetrics() {
+        XCTAssertEqual(StatusBarMetricGroup.allCases.first, .logo)
+        XCTAssertEqual(AppSettings.validStatusBarMetricOrder(nil), StatusBarMetricGroup.allCases)
+        let legacy = AppSettings.validStatusBarMetricOrder(["network", "unknown", "network", "system"])
+        XCTAssertEqual(Array(legacy.prefix(3)), [.logo, .network, .system])
+        XCTAssertEqual(legacy.count, StatusBarMetricGroup.allCases.count)
+        let custom = AppSettings.validStatusBarMetricOrder(["network", "logo", "system"])
+        XCTAssertEqual(Array(custom.prefix(3)), [.network, .logo, .system])
+    }
+
+    func testLayerMatchesNativeLogoSlotWithoutShiftingMetrics() {
+        for width: CGFloat in [20, 27.77777778, 32.5] {
+            let size = NSSize(width: width, height: 20)
+            for buttonWidth: CGFloat in [180, 261, 310] {
+                let cell = NSRect(x: 4, y: 0, width: buttonWidth - 8, height: 22)
+                let slot = StatusBarFrameCache.logoRect(in: cell, size: size)
+                XCTAssertEqual(slot.midX, 6 + ceil(width) / 2, accuracy: 0.0001)
+                XCTAssertEqual(slot.midY, 11)
+                XCTAssertEqual(slot.size, size)
+                XCTAssertLessThan(slot.maxX, 7 + ceil(width))
+            }
+        }
+    }
+
     func testColumnOriginsMatchWithLocalizedTypingAndAllFontSizes() {
         for size: CGFloat in [8, 9, 10] {
             for label in ["输入", "Typing"] {

@@ -32,13 +32,13 @@ enum CodexStatusBarMode: String, CaseIterable, Identifiable {
 }
 
 enum StatusBarMetricGroup: String, CaseIterable, Codable, Identifiable {
+    case logo
     case system
     case network
     case cpuTemperature
     case gpuTemperature
     case typing
     case codex
-    case logo
 
     var id: String { rawValue }
 

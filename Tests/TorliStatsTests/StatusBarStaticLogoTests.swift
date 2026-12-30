@@ -3,22 +3,28 @@ import XCTest
 @testable import TorliStats
 
 final class StatusBarStaticLogoTests: XCTestCase {
-    func testEveryStaticLogoHasRenderableTemplateArtwork() throws {
+    func testEveryStaticLogoScalesWithFontAndKeepsSeparatePreview() throws {
+        let cases: [(StatusBarFontSize, CGFloat)] = [(.small, 15), (.standard, 16), (.large, 17)]
         for logo in StatusBarStaticLogo.allCases {
-            let image = try XCTUnwrap(logo.makeImage(), "Missing symbol for \(logo.rawValue)")
-            XCTAssertTrue(image.isTemplate)
-            XCTAssertGreaterThan(image.size.width, 0)
-            XCTAssertGreaterThan(image.size.height, 0)
-            XCTAssertNotNil(image.tiffRepresentation, "Cannot render \(logo.rawValue)")
+            let preview = try XCTUnwrap(logo.previewImage)
+            XCTAssertEqual(max(preview.size.width, preview.size.height), 26)
+            for (font, side) in cases {
+                let image = try XCTUnwrap(logo.makeImage(for: font), "Missing symbol for \(logo.rawValue)")
+                XCTAssertTrue(image === logo.makeImage(for: font))
+                XCTAssertTrue(image.isTemplate)
+                XCTAssertNotNil(image.tiffRepresentation)
+                XCTAssertEqual(max(image.size.width, image.size.height), side)
+                let raster = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+                XCTAssertEqual(max(raster.width, raster.height), Int(side * 2))
+                XCTAssertEqual(image.size.width / image.size.height,
+                               preview.size.width / preview.size.height, accuracy: 0.04)
+            }
         }
     }
-    func testApprovedArtworkRetainsTransparencyAndIsCached() throws {
-        for logo in [StatusBarStaticLogo.orbit, .link, .pinwheel, .meters, .prism] {
+
+    func testEveryStaticLogoRetainsTransparency() throws {
+        for logo in StatusBarStaticLogo.allCases {
             let image = try XCTUnwrap(logo.makeImage())
-            XCTAssertTrue(image === logo.makeImage())
-            XCTAssertEqual(max(image.size.width, image.size.height), 18, accuracy: 0.01)
-            let raster = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
-            XCTAssertEqual(max(raster.width, raster.height), 36)
             let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
             var transparent = 0
             var opaque = 0

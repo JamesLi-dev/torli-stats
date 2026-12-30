@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 
 extension TorliAppDelegate {
-    @objc func handleStatusItemClick() {
+    @objc func handleStatusItemClick(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
-            showContextMenu()
+            showContextMenu(from: sender)
         } else {
-            togglePopover()
+            togglePopover(from: sender)
         }
     }
 
@@ -56,11 +56,11 @@ extension TorliAppDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: workItem)
     }
 
-    private func togglePopover() {
+    private func togglePopover(from button: NSStatusBarButton) {
         if dashboardPanel.isShown {
             closePopover()
         } else {
-            showPopover()
+            showPopover(from: button)
         }
     }
 
@@ -70,16 +70,15 @@ extension TorliAppDelegate {
             settingsWindow.makeKeyAndOrderFront(nil)
         } else if dashboardPanel.isShown {
             dashboardPanel.makeKeyAndOrderFront(nil)
-        } else if statusItem?.button?.window?.screen != nil {
-            showPopover()
+        } else if let button = statusItem?.button, button.window?.screen != nil {
+            showPopover(from: button)
         } else {
             // A crowded menu bar can hide the status button entirely.
             openSettings()
         }
     }
 
-    private func showPopover() {
-        guard let button = statusItem?.button else { return }
+    private func showPopover(from button: NSStatusBarButton) {
         dashboardPanel.present(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         updatePopoverSize()
         monitoringPauseController.setDashboardVisible(true)
@@ -129,12 +128,10 @@ extension TorliAppDelegate {
     }
 
     private func isStatusItemEvent(_ event: NSEvent) -> Bool {
-        guard let button = statusItem?.button,
-              let window = button.window else { return false }
+        guard let button = statusItem?.button, let window = button.window else { return false }
         if event.window === window { return true }
-
-        let buttonRect = window.convertToScreen(button.convert(button.bounds, to: nil))
-        return buttonRect.contains(NSEvent.mouseLocation)
+        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        return rect.contains(NSEvent.mouseLocation)
     }
 
     func stopOutsideClickMonitors() {

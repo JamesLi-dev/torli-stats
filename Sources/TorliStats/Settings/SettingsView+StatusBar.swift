@@ -142,6 +142,7 @@ extension SettingsView {
                         }
                         .disabled(!settings.showStatusBarLogo)
                         SettingsInlineHint(text: StatsL10n.text("settings.status_bar.animation_hint"), icon: "figure.run")
+                        SettingsInlineHint(text: StatsL10n.text("settings.status_bar.animation_credit"), icon: "heart")
                     } else {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 8) {
                             ForEach(StatusBarStaticLogo.allCases) { logo in
@@ -149,7 +150,7 @@ extension SettingsView {
                                     settings.statusBarStaticLogo = logo
                                 } label: {
                                     VStack(spacing: 7) {
-                                        if let image = logo.makeImage() {
+                                        if let image = logo.previewImage {
                                             Image(nsImage: image)
                                                 .renderingMode(.template)
                                                 .resizable()

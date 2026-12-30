@@ -24,8 +24,8 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
     var lastTypingStatusUpdate = Date.distantPast
     private var cancellables = Set<AnyCancellable>()
     var statusBarCache = StatusBarCache()
+    var statusFrameCache: StatusBarFrameCache?
     var statusLogoAnimator: StatusBarLogoAnimator?
-    var statusLogoImage: NSImage?
     private var codexSettingsUpdateWorkItem: DispatchWorkItem?
     var popoverSizeUpdateWorkItem: DispatchWorkItem?
     var measuredHeightUpdateWorkItem: DispatchWorkItem?
@@ -122,7 +122,10 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         observeSetting(settings.$refreshInterval) { $0.store.setRefreshInterval($0.settings.refreshInterval) }
         observeSetting(settings.$processLimit) { $0.store.setProcessLimit($0.settings.processLimit) }
         observeSetting(settings.$processSort) { $0.store.setProcessSort($0.settings.processSort) }
-        observeSetting(settings.$powerSavingMode) { $0.store.setPowerSavingMode($0.settings.powerSavingMode) }
+        observeSetting(settings.$powerSavingMode) {
+            $0.store.setPowerSavingMode($0.settings.powerSavingMode)
+            $0.updateStatusBarLogoSpeed()
+        }
         observeSetting(settings.$manualMonitoringPaused) { $0.monitoringPauseController.updateManualPause() }
         observeSetting(settings.$backgroundMonitoringEnabled) { $0.monitoringPauseController.updateBackgroundMonitoring() }
         observeSetting(settings.$nightMonitoringPauseEnabled) { $0.monitoringPauseController.updateSchedule() }
@@ -252,10 +255,14 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         settings.$privacyMode.sink { SpeedTestService.shared.setPrivacy($0) }.store(in: &cancellables)
         observeSetting(settings.$privacyMode) { $0.updateStatusTitle($0.store.statusLine) }
         observeSetting(settings.$showStatusBarLogo) { $0.updateStatusBarLogo() }
-        observeSetting(settings.$statusBarLogoAnimation) { $0.updateStatusBarLogo() }
+        observeSetting(settings.$statusBarLogoAnimation) { $0.updateStatusBarLogoSpeed() }
         observeSetting(settings.$statusBarLogoAnimated) { $0.updateStatusBarLogo() }
         observeSetting(settings.$statusBarStaticLogo) { $0.updateStatusBarLogo() }
         observeSetting(settings.$statusBarRunner) { $0.updateStatusBarLogo() }
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateStatusBarLogo() }
+            .store(in: &cancellables)
 
         observeSetting(settings.$wakaTimeEnabled) { app in
             app.wakaTimeUsageStore.synchronize(isEnabled: app.settings.wakaTimeEnabled)
@@ -376,11 +383,15 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         if statusItem != nil { return statusItem.button != nil }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         guard let button = statusItem.button else { return false }
+        configureStatusButton(button)
+        return true
+    }
+
+    func configureStatusButton(_ button: NSStatusBarButton) {
         button.target = self
         button.action = #selector(handleStatusItemClick)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.toolTip = "Torli Stats"
-        return true
     }
 
     private func observeSetting<P: Publisher>(
@@ -484,6 +495,7 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyPowerPolicy() {
+        updateStatusBarLogoSpeed()
         store.setPowerPolicy(
             batteryRefreshInterval: settings.batteryRefreshInterval,
             enablesLowBatterySaving: settings.lowBatterySavingEnabled,

@@ -10,46 +10,36 @@ extension TorliAppDelegate {
             isAnimated: settings.statusBarLogoAnimated,
             staticLogo: settings.statusBarStaticLogo,
             runner: settings.statusBarRunner,
-            acceleratesWithCPU: settings.statusBarLogoAnimation,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         )
         guard configuration != appliedStatusLogoConfiguration else { return }
         appliedStatusLogoConfiguration = configuration
+        statusFrameCache = nil
         statusLogoAnimator = nil
-
-        button.image = nil
-        button.imagePosition = .noImage
-
-        guard configuration.isVisible else {
-            statusLogoImage = nil
-            updateStatusTitle(store.statusLine)
-            return
+        if configuration.isVisible && configuration.isAnimated {
+            statusLogoAnimator = StatusBarLogoAnimator(
+                runner: configuration.runner, animated: !configuration.reduceMotion, button: button
+            ) { [weak self, weak button] image in
+                guard let self else { return }
+                button?.image = self.statusFrameCache?.image(for: image) ?? image
+            }
+            updateStatusBarLogoSpeed()
         }
-
-        guard configuration.isAnimated else {
-            statusLogoImage = configuration.staticLogo.makeImage()
-            updateStatusTitle(store.statusLine)
-            return
-        }
-
-        statusLogoAnimator = StatusBarLogoAnimator(
-            runner: configuration.runner,
-            animated: !configuration.reduceMotion,
-            acceleratesWithCPU: configuration.acceleratesWithCPU,
-            cpuUsage: store.cpu
-        ) { [weak self] image in
-            guard let self else { return }
-            self.updateStatusBarRunnerImage(image)
-        }
-        statusLogoAnimator?.setPaused(monitoringPauseController.mode != .realtime)
-        // Install the static title once after the animator has produced its
-        // initial frame. Later frames update only the native image.
         updateStatusTitle(store.statusLine)
+    }
+
+    private var savesAnimationPower: Bool {
+        let battery = store.battery
+        return settings.powerSavingMode || (settings.lowBatterySavingEnabled
+            && !battery.isOnExternalPower && battery.percentage > 0
+            && battery.percentage <= Double(settings.lowBatteryThreshold))
     }
 
     func updateStatusBarLogoSpeed() {
         statusLogoAnimator?.setPaused(monitoringPauseController.mode != .realtime)
-        statusLogoAnimator?.setCPUUsage(store.cpu)
+        statusLogoAnimator?.updateSpeed(
+            cpuUsage: store.cpu, acceleratesWithCPU: settings.statusBarLogoAnimation, powerSaving: savesAnimationPower
+        )
     }
 
     /// A key press updates several input-stat values. The status bar only
@@ -97,52 +87,41 @@ extension TorliAppDelegate {
         let isStale: Bool
     }
 
-    private func updateStatusBarRunnerImage(_ image: NSImage?) {
-        statusLogoImage = image
-
-        // Rebuilding the attributed title for every animation frame forces
-        // AppKit to typeset and snapshot the complete status item. The title
-        // changes only with metrics or settings; an animation frame needs to
-        // replace the native runner image alone.
-        guard settings.showStatusBarLogo,
-              settings.statusBarMetricOrder.contains(.logo),
-              let button = statusItem?.button,
-              button.image !== image else {
-            return
-        }
-        installRunnerFrame(image, in: button)
+    private var statusLogoImage: NSImage? {
+        guard settings.showStatusBarLogo, settings.statusBarMetricOrder.contains(.logo) else { return nil }
+        return settings.statusBarLogoAnimated
+            ? statusLogoAnimator?.currentFrame
+            : settings.statusBarStaticLogo.makeImage(for: settings.statusBarFontSize)
     }
 
-    private func installRunnerFrame(_ image: NSImage?, in button: NSStatusBarButton) {
-        guard let image else { return }
-        if !settings.statusBarLogoAnimated {
-            button.subviews.compactMap { $0 as? StatusBarRunnerImageView }.forEach { $0.removeFromSuperview() }
-            if button.image !== image { button.image = image }
-            return
+    private func applyStatusContent(_ title: NSAttributedString, image: NSImage?, to button: NSStatusBarButton) {
+        if let image, statusLogoAnimator != nil, appliedStatusLogoConfiguration?.reduceMotion == false,
+           runnerImagePosition == .imageLeading, title.length > 0 {
+            if statusFrameCache?.title.isEqual(to: title) != true {
+                statusFrameCache = StatusBarFrameCache(title: title)
+            }
+            if let combined = statusFrameCache?.image(for: image) {
+                if button.attributedTitle.length > 0 { button.attributedTitle = NSAttributedString() }
+                if button.imageHugsTitle { button.imageHugsTitle = false }
+                if button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
+                if button.image !== combined { button.image = combined }
+                button.setAccessibilityLabel(title.string)
+                return
+            }
         }
-        let runnerView: StatusBarRunnerImageView
-        if let existing = button.subviews.compactMap({ $0 as? StatusBarRunnerImageView }).first {
-            runnerView = existing
-        } else {
-            runnerView = StatusBarRunnerImageView(frame: .zero)
-            runnerView.wantsLayer = true
-            runnerView.imageScaling = .scaleProportionallyDown
-            button.addSubview(runnerView)
-        }
-        // Reserve native image layout once. Only the small child layer changes
-        // between frames; the native button's title stays cached by AppKit.
-        if runnerView.image?.size != image.size || button.image == nil {
-            button.image = NSImage(size: image.size, flipped: false) { _ in true }
-        }
-        runnerView.image = image
-        runnerView.contentTintColor = image.isTemplate ? .labelColor : nil
-        runnerView.frame = button.cell?.imageRect(forBounds: button.bounds) ?? .zero
+        statusFrameCache = nil
+        button.setAccessibilityLabel(nil)
+        let position: NSControl.ImagePosition = image == nil ? .noImage : runnerImagePosition
+        if button.imagePosition != position { button.imagePosition = position }
+        if button.imageHugsTitle != (image != nil) { button.imageHugsTitle = image != nil }
+        if button.image !== image { button.image = image }
+        if !button.attributedTitle.isEqual(to: title) { button.attributedTitle = title }
     }
 
     // Settings and appearance changes invalidate all columns. Metric updates
     // compare their display values before doing AppKit or CoreText layout.
     func updateStatusTitle(_ line: StatusLine, reuse: Bool = false, networkOnly: Bool = false) {
-        guard let button = statusItem.button else { return }
+        guard let button = statusItem?.button else { return }
         let incremental = networkOnly && statusBarCache.keys[.network] != nil
         var keys: [StatusBarMetricGroup: GroupKey]
         if incremental {
@@ -169,27 +148,8 @@ extension TorliAppDelegate {
             .baselineOffset: -max(0, fontSize - 5)
         ]
 
-        if statusItem.length != NSStatusItem.variableLength {
-            statusItem.length = NSStatusItem.variableLength
-        }
-        let includesRunner = settings.showStatusBarLogo
-            && settings.statusBarMetricOrder.contains(.logo)
-            && statusLogoImage != nil
-        if includesRunner {
-            if button.imagePosition != runnerImagePosition {
-                button.imagePosition = runnerImagePosition
-            }
-            // Keep image and title adjacent as one native button content group.
-            // The sprite's transparent side padding is trimmed before it reaches
-            // AppKit, so the standard image/title gap remains visually compact.
-            if !button.imageHugsTitle { button.imageHugsTitle = true }
-        } else {
-            button.subviews.compactMap { $0 as? StatusBarRunnerImageView }.forEach { $0.removeFromSuperview() }
-            if button.image != nil { button.image = nil }
-            if button.imagePosition != .noImage { button.imagePosition = .noImage }
-            if button.imageHugsTitle { button.imageHugsTitle = false }
-        }
-
+        let inlineImage = statusLogoImage
+        let includesRunner = inlineImage != nil
         var columns: [StatusBarMetricGroup: StatusBarTextLayout.Column] = [:]
         for (group, key) in keys {
             if statusBarCache.keys[group] == key, let column = statusBarCache.columns[group] {
@@ -209,12 +169,8 @@ extension TorliAppDelegate {
         if attributedTitle.length == 0 && !includesRunner {
             attributedTitle.append(NSAttributedString(string: "Torli", attributes: commonAttributes))
         }
-        if !button.attributedTitle.isEqual(to: attributedTitle) {
-            button.attributedTitle = attributedTitle
-        }
-
-        if includesRunner { installRunnerFrame(statusLogoImage, in: button) }
-
+        applyStatusContent(attributedTitle, image: inlineImage, to: button)
+        statusLogoAnimator?.layout(combined: statusFrameCache != nil)
     }
 
     private func updateTooltip(_ button: NSStatusBarButton, codexValues: [CodexStatusBarValue]) {
@@ -564,9 +520,4 @@ extension TorliAppDelegate {
         return String(repeating: " ", count: padding) + value
     }
 
-}
-
-/// Let the status button handle clicks even over the animated artwork.
-private final class StatusBarRunnerImageView: NSImageView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

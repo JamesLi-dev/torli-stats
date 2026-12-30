@@ -457,13 +457,14 @@ final class AppSettings: ObservableObject {
         return uniqueModules + DashboardModule.allCases.filter { !uniqueModules.contains($0) }
     }
 
-    private static func validStatusBarMetricOrder(_ savedOrder: [String]?) -> [StatusBarMetricGroup] {
+    static func validStatusBarMetricOrder(_ savedOrder: [String]?) -> [StatusBarMetricGroup] {
         let savedGroups = (savedOrder ?? []).compactMap(StatusBarMetricGroup.init(rawValue:))
-        let uniqueGroups = savedGroups.reduce(into: [StatusBarMetricGroup]()) { result, group in
+        var uniqueGroups = savedGroups.reduce(into: [StatusBarMetricGroup]()) { result, group in
             if !result.contains(group) {
                 result.append(group)
             }
         }
+        if !uniqueGroups.contains(.logo) { uniqueGroups.insert(.logo, at: 0) }
         return uniqueGroups + StatusBarMetricGroup.allCases.filter { !uniqueGroups.contains($0) }
     }
 
