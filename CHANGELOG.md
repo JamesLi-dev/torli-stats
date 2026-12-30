@@ -4,6 +4,18 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-30
+
+### English
+
+- Fixed an issue that could prevent the next in-app update after macOS relaunched the app from a temporary, read-only location. The updater now verifies the original installation in Applications before replacing it.
+- If an older version still reports that it cannot update from a temporary location, quit the app and install 2.0.6 manually in Applications once. You can use in-app updates again after that.
+
+### 中文
+
+- 修复应用内更新后，macOS 从只读临时目录重启应用，导致下次更新失败的问题。更新器会先核实「应用程序」中的原安装包，再进行替换。
+- 如果旧版仍提示无法从临时目录更新，请完全退出应用，手动将 2.0.6 安装到「应用程序」文件夹。之后即可继续使用应用内更新。
+
 ## [2.0.5] - 2026-12-30
 
 ### English
