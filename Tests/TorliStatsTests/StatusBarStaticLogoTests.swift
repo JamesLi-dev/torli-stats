@@ -14,8 +14,11 @@ final class StatusBarStaticLogoTests: XCTestCase {
                 XCTAssertTrue(image.isTemplate)
                 XCTAssertNotNil(image.tiffRepresentation)
                 XCTAssertEqual(max(image.size.width, image.size.height), side)
-                let raster = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
-                XCTAssertEqual(max(raster.width, raster.height), Int(side * 2))
+                // AppKit can resample cgImage(forProposedRect:) for the current display.
+                // Check the stored 2x artwork independently of the runner's display scale.
+                XCTAssertTrue(image.representations.contains {
+                    $0.pixelsWide == Int(image.size.width * 2) && $0.pixelsHigh == Int(image.size.height * 2)
+                }, "Missing 2x artwork for \(logo.rawValue) at \(side) pt")
                 XCTAssertEqual(image.size.width / image.size.height,
                                preview.size.width / preview.size.height, accuracy: 0.04)
             }
