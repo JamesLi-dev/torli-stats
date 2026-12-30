@@ -7,6 +7,12 @@ PRODUCT="${TORLI_PRODUCT:-TorliStats}"
 APP_NAME="${TORLI_APP_NAME:-TorliStats}"
 [[ "$PRODUCT" =~ ^[A-Za-z0-9]+$ && "$APP_NAME" =~ ^[A-Za-z0-9]+$ ]] || exit 1
 APP="$PACKAGE_ROOT/$APP_NAME.app"
+if [[ "${GITHUB_ACTIONS:-}" == true || -n "${TORLI_UPDATE_PUBLIC_KEY:-}" ]]; then
+  if [[ ! "${TORLI_UPDATE_PUBLIC_KEY:-}" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+    echo "A valid TORLI_UPDATE_PUBLIC_KEY is required for release builds." >&2
+    exit 1
+  fi
+fi
 VERSION="$(tr -d '[:space:]' < "$PACKAGE_ROOT/VERSION")"
 BUILD_NUMBER="${BUILD_NUMBER:-$(git -C "$PACKAGE_ROOT" rev-list --count HEAD)}"
 
@@ -40,6 +46,9 @@ cp "$HELPER_BIN_DIR/TorliStatsHelper" \
 cp "$PACKAGE_ROOT/Info.plist" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
+if [[ -n "${TORLI_UPDATE_PUBLIC_KEY:-}" ]]; then
+  /usr/bin/plutil -replace TorliUpdatePublicKey -string "$TORLI_UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
+fi
 if [[ -n "${TORLI_UPDATE_ORIGIN:-}" ]]; then
   [[ "$TORLI_UPDATE_ORIGIN" =~ ^https://[a-zA-Z0-9.-]+$ || ( "${CI:-}" != true && "$TORLI_UPDATE_ORIGIN" == https://localhost:8787 ) ]] || { echo "Invalid TORLI_UPDATE_ORIGIN" >&2; exit 1; }
   /usr/bin/plutil -replace TorliUpdateOrigin -string "$TORLI_UPDATE_ORIGIN" "$APP/Contents/Info.plist"

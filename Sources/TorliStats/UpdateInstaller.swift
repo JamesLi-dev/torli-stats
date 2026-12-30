@@ -3,9 +3,6 @@ import CryptoKit
 import Darwin
 import Foundation
 
-// The release checksum and archive are served by the same publisher. This detects
-// corruption, not an attacker who can replace both assets; ad-hoc signatures
-// likewise establish bundle integrity, not the publisher's identity.
 private enum UpdateFailure: LocalizedError {
     case message(String)
     var errorDescription: String? {
@@ -26,6 +23,9 @@ private func updateError(_ message: String) -> Error {
     guard updateUsesChinese else { return UpdateFailure.message(message) }
     let chinese: String
     switch message {
+    case "Invalid update signing key.": chinese = "更新签名公钥无效，已停止安装。"
+    case "The release signature is invalid.": chinese = "更新包签名验证失败，已停止安装。"
+    case "The update signing key changed.": chinese = "新版应用的更新签名公钥不一致，已停止安装。"
     case "The selected release is not newer than the installed app.": chinese = "所选版本不比当前安装版本新。"
     case "The release does not have a trusted GitHub semantic-version tag.": chinese = "发行版本不是来自指定 GitHub 仓库的有效版本标签。"
     case "The app does not match the installed edition.": chinese = "此应用与当前安装的版本类型不符。"
@@ -294,11 +294,16 @@ public final class AppUpdateInstaller {
             } else {
                 let archiveName = "\(updateProduct)-\(version)-macos-arm64.zip"
                 let base = PrivateUpdateChannel.current?.releaseURL(version) ?? URL(string: "https://github.com/JamesLi-dev/torli-stats/releases/download/v\(version)/")!
+                let signer = try UpdateSigner.pinned(in: Bundle.main.infoDictionary ?? [:])
                 let sums = try UpdateDownload.get(base.appendingPathComponent("SHA256SUMS"), limit: 256 * 1024, task: task)
                 let archive = try UpdateDownload.get(base.appendingPathComponent(archiveName), limit: 128 * 1024 * 1024, task: task, reportProgress: true)
                 try task.checkCancellation()
                 task.report(.verifying)
-                try verifyChecksum(sums: sums, archive: archive, name: archiveName)
+                let digest = try verifyChecksum(sums: sums, archive: archive, name: archiveName)
+                if let signer {
+                    let signature = try UpdateDownload.get(base.appendingPathComponent(archiveName + ".sig"), limit: 64, task: task)
+                    try signer.verify(signature: signature, digest: digest, name: archiveName)
+                }
                 try task.checkCancellation()
                 try validateArchive(archive)
                 try task.checkCancellation()
@@ -312,7 +317,9 @@ public final class AppUpdateInstaller {
                 try task.checkCancellation()
                 try validateBundle(directory.appendingPathComponent(archiveRoot), version: version)
                 try task.checkCancellation()
-                try quarantine(directory.appendingPathComponent(archiveRoot))
+                // Only a verified first-party update may use the signed install path.
+                // Preserve all existing system attributes in either case.
+                if signer == nil { try quarantine(directory.appendingPathComponent(archiveRoot)) }
             }
             try task.checkCancellation()
             return PreparedAppUpdate(configuration: UpdateHelperConfiguration(parent: getpid(), target: target.path, directory: directory.path, version: version, installedVersion: installed, brew: brew), preparation: task)
@@ -449,6 +456,11 @@ private func validateBundle(_ url: URL, version: String) throws {
           FileManager.default.isExecutableFile(atPath: url.appendingPathComponent(executablePath).path) else {
         throw updateError("The downloaded app has the wrong version or executable.")
     }
+    if let signer = try UpdateSigner.pinned(in: Bundle.main.infoDictionary ?? [:]) {
+        let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
+        let info = try PropertyListSerialization.propertyList(from: data, format: nil)
+        try signer.requireSameKey(in: info as? [String: Any] ?? [:])
+    }
     let executable = try FileHandle(forReadingFrom: url.appendingPathComponent(executablePath))
     defer { try? executable.close() }
     guard try executable.read(upToCount: 8) == Data([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]) else {
@@ -564,10 +576,43 @@ private func prepareHomebrew(_ brew: String, version: String, task: UpdatePrepar
     }
 }
 
-func verifyChecksum(sums: Data, archive: Data, name: String) throws {
+// Pin the publisher in the installed app, never in the downloaded metadata.
+// A legacy build without a pin keeps the original quarantine policy. A present
+// but malformed key or missing signature must never downgrade to that policy.
+struct UpdateSigner {
+    private let key: Curve25519.Signing.PublicKey
+
+    static func pinned(in info: [String: Any]) throws -> Self? {
+        guard let value = info["TorliUpdatePublicKey"] else { return nil }
+        guard let text = value as? String, let bytes = Data(base64Encoded: text),
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: bytes) else {
+            throw updateError("Invalid update signing key.")
+        }
+        return Self(key: key)
+    }
+
+    func requireSameKey(in info: [String: Any]) throws {
+        guard try Self.pinned(in: info)?.key.rawRepresentation == key.rawRepresentation else {
+            throw updateError("The update signing key changed.")
+        }
+    }
+
+    // Ed25519 over a single canonical SHA256SUMS line. The filename binds
+    // product, release version and architecture to the actual archive digest.
+    func verify(signature: Data, digest: String, name: String) throws {
+        let message = Data("\(digest)  \(name)\n".utf8)
+        guard signature.count == 64, key.isValidSignature(signature, for: message) else {
+            throw updateError("The release signature is invalid.")
+        }
+    }
+}
+
+@discardableResult
+func verifyChecksum(sums: Data, archive: Data, name: String) throws -> String {
     let expected = try checksum(sums: sums, name: name)
     let actual = SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()
     guard actual == expected else { throw updateError("The release archive failed its SHA-256 checksum.") }
+    return actual
 }
 
 private func checksum(sums: Data, name: String) throws -> String {

@@ -64,6 +64,22 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Derive update verification key
+        if: steps.release.outputs.publish == 'true'
+        id: signing
+        env:
+          TORLI_UPDATE_PRIVATE_KEY: ${{ secrets.TORLI_UPDATE_PRIVATE_KEY }}
+        run: |
+          public_key="$(swift scripts/update-signing.swift public-key)"
+          echo "public_key=$public_key" >> "$GITHUB_OUTPUT"
+
+      - name: Check update key continuity
+        if: steps.release.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TORLI_UPDATE_PUBLIC_KEY: ${{ steps.signing.outputs.public_key }}
+        run: bash scripts/check-update-continuity.sh TorliStats
+
       - name: Verify bundled measurement engine
         if: steps.release.outputs.publish == 'true'
         run: |
@@ -74,6 +90,7 @@ jobs:
       - name: Build app
         if: steps.release.outputs.publish == 'true'
         env:
+          TORLI_UPDATE_PUBLIC_KEY: ${{ steps.signing.outputs.public_key }}
           CODE_SIGN_IDENTITY: "-"
           SKIP_INSTALL: "1"
         run: ./build-app.sh
@@ -81,15 +98,35 @@ jobs:
       - name: Archive app
         if: steps.release.outputs.publish == 'true'
         env:
+          TORLI_UPDATE_PUBLIC_KEY: ${{ steps.signing.outputs.public_key }}
           ARCHIVE_NAME: ${{ steps.version.outputs.archive }}
-        run: ditto -c -k --sequesterRsrc --keepParent TorliStats.app "$ARCHIVE_NAME"
+        run: |
+          # 2.1.0 rejects the standalone __MACOSX/ entry emitted for Finder metadata.
+          ditto -c -k --norsrc --keepParent TorliStats.app "$ARCHIVE_NAME"
+          zipinfo -1 "$ARCHIVE_NAME" | awk '!/^TorliStats\.app\// { exit 1 }'
+          check_dir="$(mktemp -d)"
+          ditto -x -k "$ARCHIVE_NAME" "$check_dir"
+          codesign --verify --deep --strict "$check_dir/TorliStats.app"
+          plist="$check_dir/TorliStats.app/Contents/Info.plist"
+          [[ "$(plutil -extract TorliUpdatePublicKey raw "$plist")" == "$TORLI_UPDATE_PUBLIC_KEY" ]]
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "${{ steps.version.outputs.version }}" ]]
 
-      - name: Prepare checksums
+      - name: Sign update archive
         if: steps.release.outputs.publish == 'true'
         env:
+          TORLI_UPDATE_PRIVATE_KEY: ${{ secrets.TORLI_UPDATE_PRIVATE_KEY }}
+          TORLI_UPDATE_PUBLIC_KEY: ${{ steps.signing.outputs.public_key }}
           ARCHIVE_NAME: ${{ steps.version.outputs.archive }}
-        run: shasum -a 256 "$ARCHIVE_NAME" > SHA256SUMS
+        run: swift scripts/update-signing.swift sign "$ARCHIVE_NAME"
 
+      - name: Verify signed update
+        if: steps.release.outputs.publish == 'true'
+        env:
+          TORLI_UPDATE_PUBLIC_KEY: ${{ steps.signing.outputs.public_key }}
+          ARCHIVE_NAME: ${{ steps.version.outputs.archive }}
+        run: |
+          shasum -a 256 -c SHA256SUMS
+          swift scripts/update-signing.swift verify "$ARCHIVE_NAME"
 
       - name: Upload build artifact
         if: steps.release.outputs.publish == 'true'
@@ -98,6 +135,7 @@ jobs:
           name: TorliStats-${{ steps.version.outputs.version }}-macos-arm64
           path: |
             ${{ steps.version.outputs.archive }}
+            ${{ steps.version.outputs.archive }}.sig
             SHA256SUMS
           if-no-files-found: error
           retention-days: 30
@@ -138,12 +176,12 @@ jobs:
           ' CHANGELOG.md > "$NOTES_FILE"
 
           if [[ -s "$NOTES_FILE" ]]; then
-            gh release create "$TAG" "$ARCHIVE_NAME" SHA256SUMS \
+            gh release create "$TAG" "$ARCHIVE_NAME" "$ARCHIVE_NAME.sig" SHA256SUMS \
               --title "Torli Stats $VERSION" \
               --notes-file "$NOTES_FILE" \
               --verify-tag
           else
-            gh release create "$TAG" "$ARCHIVE_NAME" SHA256SUMS \
+            gh release create "$TAG" "$ARCHIVE_NAME" "$ARCHIVE_NAME.sig" SHA256SUMS \
               --title "Torli Stats $VERSION" \
               --generate-notes \
               --verify-tag

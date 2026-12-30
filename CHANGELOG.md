@@ -4,6 +4,20 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-30
+
+### English
+
+- Starting with 2.1.1, the built-in updater checks the publisher’s Ed25519 signature and the ZIP’s SHA-256 checksum before installing a direct update. It stops if the signature is missing or invalid, or if the new app carries a different update key.
+- Fixed a packaging issue that could cause 2.1.0 to reject an update ZIP containing extra macOS metadata.
+- When upgrading from 2.1.0, macOS may still relaunch the app from a temporary folder. The change that helps the app relaunch from Applications takes effect on the next signed update from 2.1.1.
+
+### 中文
+
+- 从 2.1.1 起，应用内直接更新会在安装前验证发布者的 Ed25519 签名和更新包的 SHA-256 校验和。签名缺失、无效或新版应用的更新公钥不匹配时，更新器会停止安装。
+- 修复更新包中额外的 macOS 元数据可能导致 2.1.0 拒绝安装的问题。
+- 从 2.1.0 升级时，macOS 仍可能从临时目录重新启动应用。安装 2.1.1 后，下次应用内更新通过验签时，应用才会使用改进后的启动流程，减少从临时目录启动的情况。
+
 ## [2.1.0] - 2026-12-30
 
 ### English

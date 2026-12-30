@@ -16,6 +16,67 @@ final class UpdateInstallerTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
     }
 
+    func testPinnedUpdatesRequireAValidAndContinuousKey() throws {
+        XCTAssertNil(try UpdateSigner.pinned(in: [:]))
+        for malformed in ["", "not base64", "AA==", 42] as [Any] {
+            XCTAssertThrowsError(try UpdateSigner.pinned(in: ["TorliUpdatePublicKey": malformed]))
+        }
+        let pin = ["TorliUpdatePublicKey": Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()]
+        let signer = try XCTUnwrap(UpdateSigner.pinned(in: pin))
+        try signer.requireSameKey(in: pin)
+        XCTAssertThrowsError(try signer.requireSameKey(in: [:]))
+        let different = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        XCTAssertThrowsError(try signer.requireSameKey(in: ["TorliUpdatePublicKey": different]))
+    }
+
+    func testReleaseScriptProducesInstallerCompatibleSignature() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let pin = key.publicKey.rawRepresentation.base64EncodedString()
+        let signer = try XCTUnwrap(UpdateSigner.pinned(in: ["TorliUpdatePublicKey": pin]))
+        let script = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/update-signing.swift")
+        let name = "TorliStats-2.1.1-macos-arm64.zip"
+        let archive = Data("release test".utf8)
+        try archive.write(to: directory.appendingPathComponent(name))
+        let process = Process()
+        process.currentDirectoryURL = directory
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        process.arguments = [script.path, "sign", name]
+        var environment = ProcessInfo.processInfo.environment
+        environment["TORLI_UPDATE_PRIVATE_KEY"] = key.rawRepresentation.base64EncodedString()
+        environment["TORLI_UPDATE_PUBLIC_KEY"] = pin
+        process.environment = environment
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+
+        let sums = try Data(contentsOf: directory.appendingPathComponent("SHA256SUMS"))
+        let signature = try Data(contentsOf: directory.appendingPathComponent(name + ".sig"))
+        let digest = try verifyChecksum(sums: sums, archive: archive, name: name)
+        try signer.verify(signature: signature, digest: digest, name: name)
+    }
+
+    func testSignatureBindsChecksumAndReleaseName() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let signer = try XCTUnwrap(UpdateSigner.pinned(in: [
+            "TorliUpdatePublicKey": key.publicKey.rawRepresentation.base64EncodedString()
+        ]))
+        let name = "TorliStats-2.1.1-macos-arm64.zip"
+        let archive = Data("test archive".utf8)
+        let hash = SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()
+        let message = Data("\(hash)  \(name)\n".utf8)
+        let signature = try key.signature(for: message)
+        let digest = try verifyChecksum(sums: message, archive: archive, name: name)
+        try signer.verify(signature: signature, digest: digest, name: name)
+        XCTAssertThrowsError(try signer.verify(signature: Data(), digest: digest, name: name))
+        XCTAssertThrowsError(try signer.verify(signature: signature, digest: digest, name: "Other-2.1.1-macos-arm64.zip"))
+        XCTAssertThrowsError(try signer.verify(signature: signature, digest: digest, name: "TorliStats-2.1.2-macos-arm64.zip"))
+        let other = try Curve25519.Signing.PrivateKey().signature(for: message)
+        XCTAssertThrowsError(try signer.verify(signature: other, digest: digest, name: name))
+        XCTAssertThrowsError(try signer.verify(signature: signature, digest: String(repeating: "0", count: 64), name: name))
+    }
+
     func testCommandTimeoutTerminatesItsChildProcessGroup() throws {
         let marker = directory.appendingPathComponent("late-write")
         XCTAssertThrowsError(try executeUpdateCommand(
@@ -54,6 +115,28 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertThrowsError(try verifyChecksum(sums: Data((line + line).utf8), archive: archive, name: "TorliStats-1.2.3-macos-arm64.zip"))
         XCTAssertThrowsError(try verifyChecksum(sums: Data(line.utf8), archive: Data("different".utf8), name: "TorliStats-1.2.3-macos-arm64.zip"))
         XCTAssertThrowsError(try verifyChecksum(sums: Data(line.utf8), archive: archive, name: "another.zip"))
+    }
+
+    func testReleaseArchiveOmitsMacMetadataAndKeepsAppRoot() throws {
+        for root in ["TorliStats.app", "ExampleEdition.app"] {
+            let app = directory.appendingPathComponent(root)
+            let contents = app.appendingPathComponent("Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let file = contents.appendingPathComponent("Info.plist")
+            try Data("fixture".utf8).write(to: file)
+            // Force ditto to encounter metadata even on a clean CI runner.
+            _ = try executeUpdateCommand("/usr/bin/xattr", ["-w", "test.torli.metadata", "value", file.path], timeout: 10)
+            let archive = directory.appendingPathComponent(root + ".zip")
+            _ = try executeUpdateCommand("/usr/bin/ditto", [
+                "-c", "-k", "--norsrc", "--keepParent", app.path, archive.path
+            ], timeout: 10)
+            let data = try Data(contentsOf: archive)
+            try validateArchive(data, expectedRoot: root)
+            let listing = try executeUpdateCommand("/usr/bin/zipinfo", ["-1", archive.path], timeout: 10, capture: true)
+            let names = String(decoding: listing, as: UTF8.self).split(separator: "\n")
+            XCTAssertTrue(names.contains(Substring(root + "/Contents/Info.plist")))
+            XCTAssertTrue(names.allSatisfy { $0.hasPrefix(root + "/") })
+        }
     }
 
     func testZipRejectsTraversalLinksDuplicatesAndOversize() throws {

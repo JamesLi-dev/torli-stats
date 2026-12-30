@@ -82,6 +82,25 @@ git add CHANGELOG.md
 
 ## 构建与发布自动化
 
+### 首次配置更新签名
+
+仅在尚未建立签名密钥时，在可信 Mac 的仓库根目录执行一次。先确认 `gh` 已登录并有权管理该仓库的 Actions secrets。
+
+```bash
+keys="$HOME/.torli-update-keys"
+mkdir -p -m 700 "$keys" &&
+  swift scripts/update-signing.swift generate "$keys/community.key" &&
+  gh secret set TORLI_UPDATE_PRIVATE_KEY --repo JamesLi-dev/torli-stats < "$keys/community.key"
+```
+
+生成器以 0600 权限新建文件，拒绝覆盖已有文件。加密备份这份 Base64 编码的 32 字节 Ed25519 种子。若上传失败，使用同一文件重试最后一条命令。不要将文件放进仓库、构建产物或日志。各发行版使用独立密钥。恢复配置时必须使用原密钥，直接换钥会导致已安装的客户端拒绝更新。
+
+发布工作流自动推导公钥，在签署 App 前写入 `TorliUpdatePublicKey`。除首次从 `v2.1.0` 过渡外，工作流会用该公钥验证上一正式版的 ZIP 和签名，验证失败就停止。每个新版本同时发布 ZIP、`SHA256SUMS` 和 `<ZIP>.sig`。签名为 64 字节原始 Ed25519 签名，签名内容为小写 SHA-256、两个空格、ZIP 文件名和一个换行符。不要重新压缩或重命名已签名的文件。
+
+2.1.0 和未配置公钥的本机构建仍使用旧安装逻辑，首次升级可能出现 App Translocation。安装带公钥的版本后，下一次应用内直接更新才会强制验签。这套流程不改变 macOS 代码签名、公证和 Homebrew 的更新方式。
+
+### 发布新版本
+
 `VERSION` 是用户可见的语义化版本来源，可使用以下命令升级：
 
 ```bash
@@ -167,6 +186,16 @@ git add CHANGELOG.md
 The script uses `codex` when available and otherwise `claude`; `AI_CHANGELOG_COMMAND` can provide another stdin-to-stdout command. Review every generated entry before committing. The script writes an `[Unreleased]` entry and backs up the previous changelog under the ignored `.changelog-backups/` directory. An optional hook is available with `./scripts/setup-git-hooks.sh` and `AI_CHANGELOG_ON_COMMIT=1`.
 
 ## Build and release automation
+
+### Set up update signing once
+
+On a trusted Mac, run the commands in [首次配置更新签名](#首次配置更新签名) from this repository with an authenticated GitHub CLI. Store an encrypted backup of the original key outside the checkout. The generator creates a new mode-0600 file containing a Base64-encoded 32-byte Ed25519 seed and refuses to overwrite an existing file. Use a separate key for each edition. To retry an upload or restore the Actions secret, reuse the original file.
+
+CI derives the public key from `TORLI_UPDATE_PRIVATE_KEY` and embeds it as `TorliUpdatePublicKey` before signing the app. After the initial transition from `v2.1.0`, CI verifies the previous release with the same key. Each release ships the ZIP, `SHA256SUMS` and `<ZIP>.sig`. The raw 64-byte signature covers the lowercase SHA-256 digest, two spaces, the exact ZIP basename and a final LF. Preserve all three files unchanged.
+
+The 2.1.0 updater and unpinned local builds retain their existing installation behavior. App Translocation can still occur on the first upgrade. Direct updates from a pinned build require a valid signature. Apple code signing, notarization and Homebrew remain separate.
+
+### Publish a new version
 
 `VERSION` is the source of truth for the user-visible semantic version. Bump it with:
 
