@@ -23,6 +23,7 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
     var typingStatusUpdateWorkItem: DispatchWorkItem?
     var lastTypingStatusUpdate = Date.distantPast
     private var cancellables = Set<AnyCancellable>()
+    var statusBarCache = StatusBarCache()
     var statusLogoAnimator: StatusBarLogoAnimator?
     var statusLogoImage: NSImage?
     private var codexSettingsUpdateWorkItem: DispatchWorkItem?
@@ -36,7 +37,8 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         let appSettings = AppSettings()
         settings = appSettings
         monitoringPauseController = MonitoringPauseController(settings: appSettings)
-        store = MetricsStore(refreshInterval: appSettings.refreshInterval)
+        store = MetricsStore(refreshInterval: appSettings.refreshInterval, startsMonitoring: !monitoringPauseController.isPaused)
+        store.setMonitoringPauseState(monitoringPauseController.isPaused, message: nil)
         codexUsageStore = CodexAccountsUsageStore(
             configurationsProvider: { appSettings.codexAccounts },
             refreshSettingsProvider: { appSettings.codexRefreshSettings },
@@ -60,7 +62,6 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         )
         store.setSensorHelperEnabled(settings.sensorHelperEnabled)
         updateMetricsCollectionRequirements()
-        store.setMonitoringPauseState(monitoringPauseController.isPaused, message: nil)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -88,34 +89,36 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         }
         updatePopoverSize()
 
-        store.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                // Published store changes are announced before their new
-                // values are assigned. Update the title, animation and fan
-                // strategy together once the fresh snapshot is available.
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.updateStatusBarLogoSpeed()
-                    self.updateStatusTitle(self.store.statusLine)
-                    self.settings.updateFanCoolingTarget(
-                        cpuTemperature: self.store.cpuTemperature,
-                        gpuTemperature: self.store.gpuTemperature,
-                        cpuUsage: self.store.cpu
-                    )
-                    self.settings.updateFanControlTransition(
-                        currentRPM: self.store.fanRPM,
-                        maximumRPM: self.store.fanMaxRPM
-                    )
+        store.onDisplayChange = { [weak self] change in
+            guard let self else { return }
+            if change == .network {
+                if self.settings.showUpload || self.settings.showDownload {
+                    self.updateStatusTitle(self.store.statusLine, reuse: true, networkOnly: true)
                 }
+                return
             }
-            .store(in: &cancellables)
+            if change == .disk && !self.settings.showDiskStatusItem { return }
+            if change == .system { self.updateStatusBarLogoSpeed() }
+            self.updateStatusTitle(self.store.statusLine, reuse: true)
+            guard change == .system || change == .sensors else { return }
+            self.settings.updateFanCoolingTarget(
+                cpuTemperature: self.store.cpuTemperature,
+                gpuTemperature: self.store.gpuTemperature,
+                cpuUsage: self.store.cpu
+            )
+            self.settings.updateFanControlTransition(
+                currentRPM: self.store.fanRPM,
+                maximumRPM: self.store.fanMaxRPM
+            )
+        }
 
         // Each setting owns only the work it affects. This prevents harmless
         // layout and appearance edits from restarting metric sampling, probing
         // the sensor helper, or synchronizing Codex accounts.
         observeSetting(settings.$theme) { $0.applyTheme() }
 
+        observeSetting(settings.$networkRefreshInterval) { $0.updateNetworkPolicy() }
+        observeSetting(settings.$networkBatteryRefreshInterval) { $0.updateNetworkPolicy() }
         observeSetting(settings.$refreshInterval) { $0.store.setRefreshInterval($0.settings.refreshInterval) }
         observeSetting(settings.$processLimit) { $0.store.setProcessLimit($0.settings.processLimit) }
         observeSetting(settings.$processSort) { $0.store.setProcessSort($0.settings.processSort) }
@@ -137,23 +140,19 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
                 self?.store.setSensorHelperEnabled(enabled)
             }
             .store(in: &cancellables)
+        DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsUnlocked"))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.presentSensorRepairIfNeeded(self.settings.sensorHelperRepairReason)
+            }
+            .store(in: &cancellables)
         settings.$sensorHelperRepairReason
             .receive(on: DispatchQueue.main)
             .sink { [weak self] reason in
                 guard let self else { return }
                 self.updateStatusTitle(self.store.statusLine)
-                guard let reason, !self.didPresentSensorRepair else { return }
-                self.didPresentSensorRepair = true
-                let alert = NSAlert()
-                alert.messageText = StatsL10n.text("sensor.repair.title")
-                alert.informativeText = reason.message
-                alert.addButton(withTitle: StatsL10n.text("sensor.repair.open_settings"))
-                alert.addButton(withTitle: StatsL10n.text("sensor.repair.later"))
-                NSApp.activate(ignoringOtherApps: true)
-                if alert.runModal() == .alertFirstButtonReturn {
-                    SettingsNavigation.shared.selectedCategory = .monitoring
-                    self.openSettings()
-                }
+                self.presentSensorRepairIfNeeded(reason)
             }
             .store(in: &cancellables)
         observeSetting(settings.$sensorHelperChecking) { $0.updateStatusTitle($0.store.statusLine) }
@@ -176,7 +175,10 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
             app.updateMetricsCollectionRequirements()
             app.updatePopoverSize()
         }
-        observeSetting(settings.$showNetworkCard) { $0.updatePopoverSize() }
+        observeSetting(settings.$showNetworkCard) { app in
+            app.updateNetworkPolicy()
+            app.updatePopoverSize()
+        }
         observeSetting(settings.$showNetworkApplicationsCard) { app in
             app.updateMetricsCollectionRequirements()
             app.updatePopoverSize()
@@ -218,8 +220,12 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
                 app.updateStatusTitle(app.store.statusLine)
             }
         }
-        observeSetting(settings.$showDownload) { $0.updateStatusTitle($0.store.statusLine) }
-        observeSetting(settings.$showUpload) { $0.updateStatusTitle($0.store.statusLine) }
+        for publisher in [settings.$showDownload, settings.$showUpload] {
+            observeSetting(publisher) { app in
+                app.updateNetworkPolicy()
+                app.updateStatusTitle(app.store.statusLine)
+            }
+        }
         observeSetting(settings.$showCodexStatusItem) { app in
             app.codexUsageStore.synchronize()
             app.updateStatusTitle(app.store.statusLine)
@@ -286,7 +292,8 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
-        typingStats.objectWillChange
+        typingStats.$todayKeyCount.removeDuplicates().map { _ in () }
+            .merge(with: typingStats.$permissionStatus.removeDuplicates().map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.scheduleTypingStatusUpdate()
@@ -298,7 +305,7 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    self.updateStatusTitle(self.store.statusLine)
+                    self.updateStatusTitle(self.store.statusLine, reuse: true)
                 }
             }
             .store(in: &cancellables)
@@ -313,7 +320,7 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         typingStats.setEnabled(settings.typingStatsEnabled)
         codexTokenActivityService.setMonitoringPaused(monitoringPauseController.isPaused)
         codexTokenActivityService.setEnabled(settings.codexTokenActivityEnabled && settings.showCodexCard)
-        wakaTimeUsageStore.synchronize(isEnabled: settings.wakaTimeEnabled)
+        wakaTimeUsageStore.start(isEnabled: settings.wakaTimeEnabled)
         updateStatusTitle(store.statusLine)
         if !monitoringPauseController.isPaused {
             checkForUpdatesIfNeeded()
@@ -399,6 +406,21 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         updateStatusTitle(store.statusLine)
     }
 
+    private func presentSensorRepairIfNeeded(_ reason: SensorHelperRepairReason?) {
+        guard let reason, !didPresentSensorRepair, !MonitoringPauseController.sessionIsLocked else { return }
+        didPresentSensorRepair = true
+        let alert = NSAlert()
+        alert.messageText = StatsL10n.text("sensor.repair.title")
+        alert.informativeText = reason.message
+        alert.addButton(withTitle: StatsL10n.text("sensor.repair.open_settings"))
+        alert.addButton(withTitle: StatsL10n.text("sensor.repair.later"))
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            SettingsNavigation.shared.selectedCategory = .monitoring
+            openSettings()
+        }
+    }
+
     private func applyMonitoringMode(_ mode: MonitoringSamplingMode) {
         let paused = mode.isPaused
         store.setMonitoringPauseState(paused, message: monitoringPauseMessage(for: mode))
@@ -435,9 +457,21 @@ final class TorliAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func updateNetworkPolicy() {
+        store.setNetworkPolicy(NetworkSamplingPolicy(
+            pluggedIn: settings.networkRefreshInterval,
+            battery: settings.networkBatteryRefreshInterval,
+            statusVisible: settings.showUpload || settings.showDownload,
+            cardEnabled: settings.showNetworkCard,
+            dashboardVisible: dashboardPanel.isShown
+        ))
+    }
+
     func updateMetricsCollectionRequirements() {
+        updateNetworkPolicy()
         let dashboardVisible = dashboardPanel.isShown
-        store.setGPUMonitoringEnabled(settings.showGPUCard || settings.showGPUStatusItem)
+        store.setGPUMonitoring(card: settings.showGPUCard, dashboardVisible: dashboardVisible,
+                               statusItem: settings.showGPUStatusItem)
         store.setLowFrequencyMonitoring(
             disk: settings.showDiskStatusItem || (dashboardVisible && settings.showDiskCard),
             bluetooth: dashboardVisible && settings.showPowerCard,

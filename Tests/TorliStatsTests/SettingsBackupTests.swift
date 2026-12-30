@@ -10,6 +10,7 @@ final class SettingsBackupTests: XCTestCase {
                                       "typingRecords": Data([7]), "pro.private": "keep",
                                       "processLimit": 10], forName: name)
         let source: [String: Any] = ["showCPU": true, "notesDeckEnabled": true,
+                                      "networkRefreshInterval": 0, "networkBatteryRefreshInterval": 2,
                                       "deckScale": 1.25, "codexHomePath": "/Users/example/.codex",
                                       "scClose": try JSONEncoder().encode(Shortcut(keyCode: 53, modifiers: 0)),
                                       "dashboardModuleOrder": ["cpu", "memory"], "AppleLanguages": ["en"]]
@@ -25,6 +26,8 @@ final class SettingsBackupTests: XCTestCase {
         let result = defaults.persistentDomain(forName: name)!
         XCTAssertEqual(result["showCPU"] as? Bool, true)
         XCTAssertEqual(result["notesDeckEnabled"] as? Bool, true)
+        XCTAssertEqual(result["networkRefreshInterval"] as? Int, 0)
+        XCTAssertEqual(result["networkBatteryRefreshInterval"] as? Int, 2)
         XCTAssertEqual(result["deckScale"] as? Double, 1.25)
         XCTAssertEqual(result["codexHomePath"] as? String, "/Users/example/.codex")
         XCTAssertEqual(result["scClose"] as? Data, source["scClose"] as? Data)

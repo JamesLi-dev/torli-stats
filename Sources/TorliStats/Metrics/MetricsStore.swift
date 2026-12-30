@@ -12,14 +12,17 @@ private struct HighFrequencySnapshot {
     let memoryUsed: String
     let memoryTotal: String
     let memoryPressure: MemoryPressureLevel
-    let download: Double
-    let upload: Double
+    let network: NetworkSnapshot?
     let cpuHistory: [Double]
     let gpuHistory: [Double]
     let memoryHistory: [Double]
-    let networkDownloadHistory: [Double]
-    let networkUploadHistory: [Double]
-    let statusLine: StatusLine
+}
+
+private struct NetworkSnapshot {
+    let download: Double
+    let upload: Double
+    let downloads: [Double]
+    let uploads: [Double]
 }
 
 private struct LowFrequencySnapshot {
@@ -32,7 +35,10 @@ private struct LowFrequencySnapshot {
 
 @Observable
 final class MetricsStore: ObservableObject {
-    // Compatibility publisher for the menu bar; SwiftUI observes individual metrics.
+    enum DisplayChange { case system, network, sensors, disk }
+    @ObservationIgnored var onDisplayChange: ((DisplayChange) -> Void)?
+
+    // SwiftUI observes individual metrics. The menu bar only receives relevant changes.
     @ObservationIgnored let objectWillChange = ObservableObjectPublisher()
 
     private(set) var cpu = 0.0
@@ -84,6 +90,8 @@ final class MetricsStore: ObservableObject {
     @ObservationIgnored private let lowMetricsQueue = DispatchQueue(label: "local.torli.stats.metrics.low", qos: .utility)
     @ObservationIgnored private let networkApplicationsQueue = DispatchQueue(label: "local.torli.stats.metrics.network-applications", qos: .utility)
     @ObservationIgnored private var highTimer: DispatchSourceTimer?
+    @ObservationIgnored private var schedule: MetricSchedule?
+    @ObservationIgnored private var networkPolicy = NetworkSamplingPolicy()
     @ObservationIgnored private var lowTimer: DispatchSourceTimer?
     @ObservationIgnored private var networkApplicationsTimer: DispatchSourceTimer?
     @ObservationIgnored private let monitoringPauseLock = NSLock()
@@ -104,7 +112,7 @@ final class MetricsStore: ObservableObject {
     @ObservationIgnored private var gpuMonitoringEnabled = true
     @ObservationIgnored private var lastGPUSampleTime: TimeInterval?
     // Throttle registry traversal independently of CPU/network sampling.
-    @ObservationIgnored private let gpuSampleInterval: TimeInterval = 10
+    @ObservationIgnored private var gpuSampleInterval: TimeInterval = 10
     @ObservationIgnored private var recentGPUSamples: [Double] = []
     @ObservationIgnored private var workerCPUHistory = Array(repeating: 0.0, count: 24)
     @ObservationIgnored private var workerGPUHistory = Array(repeating: 0.0, count: 24)
@@ -120,6 +128,7 @@ final class MetricsStore: ObservableObject {
     @ObservationIgnored private var processLimit = 5
     @ObservationIgnored private var processSort: ProcessSortOption = .cpu
     @ObservationIgnored private var powerSavingMode = false
+    @ObservationIgnored private var lowQueuePowerSavingMode = false
     @ObservationIgnored private var sensorHelperEnabled = false
     @ObservationIgnored private var diskMonitoringEnabled = false
     @ObservationIgnored private var bluetoothMonitoringEnabled = false
@@ -175,6 +184,7 @@ final class MetricsStore: ObservableObject {
             guard let self else { return }
             self.highTimer?.cancel()
             self.highTimer = nil
+            self.schedule = nil
             // Do not convert bytes/CPU accumulated while paused into a fake
             // low rate or a multi-hour CPU average at the next wake-up.
             self.previousNetwork = nil
@@ -239,16 +249,51 @@ final class MetricsStore: ObservableObject {
         }
     }
 
-    func setGPUMonitoringEnabled(_ enabled: Bool) {
+    func setNetworkPolicy(_ policy: NetworkSamplingPolicy) {
         highMetricsQueue.async { [weak self] in
-            guard let self, self.gpuMonitoringEnabled != enabled else { return }
-            self.gpuMonitoringEnabled = enabled
-            self.hasGPUSample = false
-            self.lastGPUSampleTime = nil
-            self.recentGPUSamples = []
-            self.workerGPU = 0
-            self.collectHighFrequency()
+            guard let self, policy != self.networkPolicy else { return }
+            self.networkPolicy = policy
+            self.installHighTimer(interval: self.effectiveHighRefreshInterval())
         }
+    }
+
+    func setGPUMonitoring(card: Bool, dashboardVisible: Bool, statusItem: Bool) {
+        highMetricsQueue.async { [weak self] in
+            guard let self else { return }
+            let enabled = card || statusItem
+            let interval: TimeInterval = statusItem || dashboardVisible ? 10 : 30
+            guard self.gpuMonitoringEnabled != enabled || self.gpuSampleInterval != interval else { return }
+            self.gpuMonitoringEnabled = enabled
+            self.gpuSampleInterval = interval
+            guard !self.isAutomaticallyPaused else { return }
+            // Opening the card must not reset CPU or network deltas.
+            self.sampleGPUIfNeeded(now: ProcessInfo.processInfo.systemUptime)
+            let usage = self.hasGPUSample ? self.workerGPU : nil
+            DispatchQueue.main.async {
+                guard self.gpu != usage else { return }
+                self.gpu = usage
+                self.onDisplayChange?(.system)
+            }
+        }
+    }
+
+    private func sampleGPUIfNeeded(now: TimeInterval) {
+        if gpuMonitoringEnabled, let lastGPUSampleTime,
+           now - lastGPUSampleTime < gpuSampleInterval { return }
+        guard gpuMonitoringEnabled, let raw = GPUReader.usage() else {
+            recentGPUSamples.removeAll()
+            hasGPUSample = false
+            workerGPU = 0
+            lastGPUSampleTime = gpuMonitoringEnabled ? now : nil
+            return
+        }
+        recentGPUSamples.append(raw)
+        if recentGPUSamples.count > 5 { recentGPUSamples.removeFirst() }
+        lastGPUSampleTime = now
+        // A cached sample must not acquire extra weight on each CPU tick.
+        let stable = median(recentGPUSamples)
+        workerGPU = hasGPUSample ? workerGPU * 0.7 + stable * 0.3 : stable
+        hasGPUSample = true
     }
 
     func setPowerPolicy(
@@ -287,6 +332,7 @@ final class MetricsStore: ObservableObject {
                     self.fanMaxRPM = nil
                     self.cpuTemperature = nil
                     self.gpuTemperature = nil
+                    self.onDisplayChange?(.sensors)
                 }
             }
         }
@@ -322,6 +368,7 @@ final class MetricsStore: ObservableObject {
                     self.fanMaxRPM = nil
                     self.cpuTemperature = nil
                     self.gpuTemperature = nil
+                    self.onDisplayChange?(.sensors)
                 }
             }
             // Populate newly enabled cards immediately rather than making the
@@ -364,13 +411,15 @@ final class MetricsStore: ObservableObject {
     func setPowerSavingMode(_ enabled: Bool) {
         highMetricsQueue.async { [weak self] in
             guard let self else { return }
+            guard self.powerSavingMode != enabled else { return }
             self.powerSavingMode = enabled
             self.installHighTimer(interval: self.effectiveHighRefreshInterval())
             self.collectHighFrequency()
         }
         lowMetricsQueue.async { [weak self] in
             guard let self else { return }
-            self.powerSavingMode = enabled
+            guard self.lowQueuePowerSavingMode != enabled else { return }
+            self.lowQueuePowerSavingMode = enabled
             self.installLowTimer(interval: self.effectiveLowRefreshInterval())
         }
     }
@@ -403,12 +452,53 @@ final class MetricsStore: ObservableObject {
 
     private func installHighTimer(interval: TimeInterval) {
         guard !isAutomaticallyPaused else { return }
-        highTimer?.cancel()
-        let timer = DispatchSource.makeTimerSource(queue: highMetricsQueue)
-        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(100))
-        timer.setEventHandler { [weak self] in self?.collectHighFrequency() }
-        timer.resume()
-        highTimer = timer
+        let networkInterval = networkPolicy.interval(
+            system: interval, onBattery: isUsingBatteryPower, minimum: minimumRefreshInterval
+        )
+        if let schedule, schedule.systemInterval == interval, schedule.networkInterval == networkInterval { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if schedule?.networkInterval == nil, schedule != nil, networkInterval != nil {
+            previousNetwork = NetworkReader.totals()
+            previousNetworkTime = now
+        }
+        if networkInterval == nil {
+            previousNetwork = nil
+            previousNetworkTime = nil
+        }
+        schedule = MetricSchedule(now: now, system: interval, network: networkInterval)
+        if highTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: highMetricsQueue)
+            timer.setEventHandler { [weak self] in self?.collectDueMetrics() }
+            highTimer = timer
+            armHighTimer()
+            timer.resume()
+        } else {
+            armHighTimer()
+        }
+    }
+
+    private func armHighTimer() {
+        guard let schedule else { return }
+        let delay = max(0, schedule.next - ProcessInfo.processInfo.systemUptime)
+        highTimer?.schedule(deadline: .now() + delay, leeway: .milliseconds(50))
+    }
+
+    private func collectDueMetrics() {
+        guard !isAutomaticallyPaused,
+              let due = schedule?.takeDue(at: ProcessInfo.processInfo.systemUptime) else { return }
+        armHighTimer()
+        if due.system {
+            collectHighFrequency(includeNetwork: due.network)
+        } else if due.network {
+            let sample = collectNetwork()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isAutomaticallyPaused else { return }
+                self.applyNetwork(sample)
+                self.statusLine = StatusLine(cpu: self.statusLine.cpu, memory: self.statusLine.memory,
+                                             download: sample.download, upload: sample.upload)
+                self.onDisplayChange?(.network)
+            }
+        }
     }
 
     private func installLowTimer(interval: TimeInterval) {
@@ -439,7 +529,7 @@ final class MetricsStore: ObservableObject {
         networkApplicationsTimer?.cancel()
     }
 
-    private func collectHighFrequency(force: Bool = false) {
+    private func collectHighFrequency(force: Bool = false, includeNetwork: Bool = true) {
         guard force || !isAutomaticallyPaused else { return }
         // Keep temperatures reasonably current without putting disk,
         // Bluetooth, and process enumeration on this high-frequency queue.
@@ -457,29 +547,37 @@ final class MetricsStore: ObservableObject {
             ? cpuSnapshot.perCore
             : Array(repeating: 0, count: cpuSnapshot.perCore.count)
         let now = ProcessInfo.processInfo.systemUptime
-        let stableGPU: Double
-        if gpuMonitoringEnabled {
-            if lastGPUSampleTime.map({ now - $0 >= gpuSampleInterval }) ?? true {
-                if let rawGPU = GPUReader.usage() {
-                    recentGPUSamples.append(rawGPU)
-                } else {
-                    recentGPUSamples.removeAll()
-                    hasGPUSample = false
-                }
-                if recentGPUSamples.count > 5 { recentGPUSamples.removeFirst() }
-                lastGPUSampleTime = now
-            }
-            stableGPU = median(recentGPUSamples)
-            // IORegistry 的 GPU 利用率是瞬时采样，偶尔会出现 0/100 的尖峰。
-            workerGPU = hasGPUSample ? workerGPU * 0.7 + stableGPU * 0.3 : stableGPU
-            hasGPUSample = !recentGPUSamples.isEmpty
-        } else {
-            stableGPU = 0
-            workerGPU = 0
-        }
+        sampleGPUIfNeeded(now: now)
         let memorySnapshot = MemoryReader.snapshot()
         let memory = memorySnapshot.percentage
 
+        let network = includeNetwork && (networkPolicy.statusVisible || networkPolicy.cardEnabled)
+            ? collectNetwork() : nil
+
+        append(&workerCPUHistory, sampledCPU)
+        append(&workerGPUHistory, workerGPU)
+        append(&workerMemoryHistory, memory)
+
+        let snapshot = HighFrequencySnapshot(
+            cpu: sampledCPU,
+            cpuPerCore: sampledPerCore,
+            cpuBreakdown: shouldPublishCPU ? cpuSnapshot.breakdown : nil,
+            gpu: hasGPUSample ? workerGPU : nil,
+            memoryBreakdown: memorySnapshot.breakdown,
+            memory: memory,
+            memoryUsed: memorySnapshot.used,
+            memoryTotal: memorySnapshot.total,
+            memoryPressure: memorySnapshot.pressure,
+            network: network,
+            cpuHistory: workerCPUHistory,
+            gpuHistory: workerGPUHistory,
+            memoryHistory: workerMemoryHistory
+        )
+        DispatchQueue.main.async { [weak self] in self?.apply(snapshot) }
+    }
+
+    private func collectNetwork() -> NetworkSnapshot {
+        let now = ProcessInfo.processInfo.systemUptime
         let totals = NetworkReader.totals()
         let elapsed = previousNetworkTime.map { max(now - $0, 0.001) } ?? 0
         let download: Double
@@ -497,37 +595,17 @@ final class MetricsStore: ObservableObject {
             previousNetworkTime = now
         }
 
-        append(&workerCPUHistory, sampledCPU)
-        append(&workerGPUHistory, workerGPU)
-        append(&workerMemoryHistory, memory)
         append(&workerDownloadHistory, download)
         append(&workerUploadHistory, upload)
+        return NetworkSnapshot(download: download, upload: upload,
+                               downloads: workerDownloadHistory, uploads: workerUploadHistory)
+    }
 
-        let snapshot = HighFrequencySnapshot(
-            cpu: sampledCPU,
-            cpuPerCore: sampledPerCore,
-            cpuBreakdown: shouldPublishCPU ? cpuSnapshot.breakdown : nil,
-            gpu: hasGPUSample ? workerGPU : nil,
-            memoryBreakdown: memorySnapshot.breakdown,
-            memory: memory,
-            memoryUsed: memorySnapshot.used,
-            memoryTotal: memorySnapshot.total,
-            memoryPressure: memorySnapshot.pressure,
-            download: download,
-            upload: upload,
-            cpuHistory: workerCPUHistory,
-            gpuHistory: workerGPUHistory,
-            memoryHistory: workerMemoryHistory,
-            networkDownloadHistory: workerDownloadHistory,
-            networkUploadHistory: workerUploadHistory,
-            statusLine: StatusLine(
-                cpu: "\(Int(sampledCPU))%",
-                memory: "\(Int(memory))%",
-                download: download,
-                upload: upload
-            )
-        )
-        DispatchQueue.main.async { [weak self] in self?.apply(snapshot) }
+    private func applyNetwork(_ sample: NetworkSnapshot) {
+        download = sample.download
+        upload = sample.upload
+        networkDownloadHistory = sample.downloads
+        networkUploadHistory = sample.uploads
     }
 
     private func collectNetworkApplications(force: Bool = false) {
@@ -604,7 +682,11 @@ final class MetricsStore: ObservableObject {
     private func effectiveHighRefreshInterval(fallback: TimeInterval? = nil) -> TimeInterval {
         let pluggedInInterval = fallback ?? TimeInterval(workerIntervalSeconds)
         let baseInterval = isUsingBatteryPower ? TimeInterval(batteryRefreshIntervalSeconds) : pluggedInInterval
-        var interval = baseInterval
+        return max(baseInterval, minimumRefreshInterval)
+    }
+
+    private var minimumRefreshInterval: TimeInterval {
+        var interval: TimeInterval = 1
         if lowBatterySavingEnabled && isLowBattery { interval = max(interval, 30) }
         if powerSavingMode { interval = max(interval, 10) }
         if isAdaptiveLowFrequencyEnabled { interval = max(interval, 30) }
@@ -612,7 +694,7 @@ final class MetricsStore: ObservableObject {
     }
 
     private func effectiveLowRefreshInterval() -> TimeInterval {
-        let baseInterval: TimeInterval = powerSavingMode ? 60 : 30
+        let baseInterval: TimeInterval = lowQueuePowerSavingMode ? 60 : 30
         return isAdaptiveLowFrequencyEnabled ? max(baseInterval, 120) : baseInterval
     }
 
@@ -650,6 +732,7 @@ final class MetricsStore: ObservableObject {
                     self.fanMaxRPM = values.fanMaxRPM
                     if let cpuTemperature = values.cpuTemperature { self.cpuTemperature = cpuTemperature }
                     if let gpuTemperature = values.gpuTemperature { self.gpuTemperature = gpuTemperature }
+                    self.onDisplayChange?(.sensors)
                 }
             }
         }
@@ -666,18 +749,17 @@ final class MetricsStore: ObservableObject {
         memoryUsed = snapshot.memoryUsed
         memoryTotal = snapshot.memoryTotal
         memoryPressure = snapshot.memoryPressure
-        download = snapshot.download
-        upload = snapshot.upload
+        if let network = snapshot.network { applyNetwork(network) }
         cpuHistory = snapshot.cpuHistory
         gpuHistory = snapshot.gpuHistory
         memoryHistory = snapshot.memoryHistory
-        networkDownloadHistory = snapshot.networkDownloadHistory
-        networkUploadHistory = snapshot.networkUploadHistory
-        statusLine = snapshot.statusLine
+        statusLine = StatusLine(cpu: "\(Int(cpu))%", memory: "\(Int(memory))%", download: download, upload: upload)
+        onDisplayChange?(.system)
     }
 
     private func apply(_ snapshot: LowFrequencySnapshot) {
         objectWillChange.send()
+        let diskChanged = disk?.usage != snapshot.disk?.usage
         disk = snapshot.disk
         battery = snapshot.battery
         bluetoothBatteries = snapshot.bluetoothBatteries
@@ -688,6 +770,7 @@ final class MetricsStore: ObservableObject {
         } else {
             deviceInfo.uptime = DeviceInfo.uptimeString()
         }
+        if diskChanged { onDisplayChange?(.disk) }
     }
 
     private func append(_ values: inout [Double], _ value: Double) {

@@ -155,6 +155,10 @@
 "wakatime.cached_input" = "缓存";
 "wakatime.output" = "输出";
 
+"monitoring.network_interval" = "网速刷新间隔";
+"monitoring.network_ac" = "接电";
+"monitoring.network_battery" = "电池";
+"monitoring.network_follow" = "跟随系统监控";
 "monitoring.plugged_in_interval" = "接电间隔";
 "monitoring.battery_interval" = "电池间隔";
 "monitoring.seconds" = "%lld 秒";

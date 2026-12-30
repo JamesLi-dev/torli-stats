@@ -36,7 +36,7 @@ enum GPUReader {
     }
 
     static func usage() -> Double? {
-        utilization(IORegistryReader.properties(matching: "IOAccelerator", recursive: true))
+        utilization(IORegistryReader.properties(matching: "IOAccelerator", recursive: true, property: "PerformanceStatistics"))
     }
 
     static func utilization(_ entries: [[String: Any]]) -> Double? {

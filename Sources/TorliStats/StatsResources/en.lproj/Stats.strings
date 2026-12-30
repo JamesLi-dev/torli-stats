@@ -155,6 +155,10 @@
 "wakatime.cached_input" = "Cached";
 "wakatime.output" = "Output";
 
+"monitoring.network_interval" = "Network speed";
+"monitoring.network_ac" = "Plugged in";
+"monitoring.network_battery" = "Battery";
+"monitoring.network_follow" = "Follow monitoring";
 "monitoring.plugged_in_interval" = "Plugged-in interval";
 "monitoring.battery_interval" = "Battery interval";
 "monitoring.seconds" = "%lld sec";
@@ -164,15 +168,15 @@
 "monitoring.low_battery_hint" = "At most one refresh every 30 seconds below this threshold";
 "monitoring.manual_pause" = "Pause monitoring";
 "monitoring.manual_pause_hint" = "Automatic metrics, input statistics, and Codex/WakaTime refreshes are paused. Use Refresh All Data for a one-time update.";
-"monitoring.background_refresh" = "Keep monitoring in the background";
+"monitoring.background_refresh" = "Background monitoring";
 "monitoring.background_refresh_hint" = "Automatic monitoring runs only while Dashboard is open; opening it resumes updates immediately.";
 "monitoring.pause_reason.manual" = "Monitoring is paused manually";
 "monitoring.pause_reason.dashboard_closed" = "Dashboard is closed; monitoring is paused";
 "monitoring.pause_resume.manual" = "Monitoring is paused manually. Resume it in Settings or from the menu.";
 "monitoring.pause_resume.dashboard_closed" = "Monitoring resumes when Dashboard opens.";
-"monitoring.adaptive_sampling" = "Adaptive low-impact sampling";
+"monitoring.adaptive_sampling" = "Adaptive sampling";
 "monitoring.adaptive_sampling_hint" = "Stay real-time while Dashboard is open; reduce sampling after 25 idle minutes and restore it immediately on input.";
-"monitoring.night_pause" = "Pause monitoring at night";
+"monitoring.night_pause" = "Pause at night";
 "monitoring.pause_schedule" = "Pause schedule";
 "monitoring.start" = "Start";
 "monitoring.end" = "End";

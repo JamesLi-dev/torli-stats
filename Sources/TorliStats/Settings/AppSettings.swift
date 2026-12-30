@@ -206,6 +206,12 @@ final class AppSettings: ObservableObject {
             )
         ] + codexManagedAccounts
     }
+    @Published var networkRefreshInterval: Int {
+        didSet { defaults.set(networkRefreshInterval, forKey: "networkRefreshInterval") }
+    }
+    @Published var networkBatteryRefreshInterval: Int {
+        didSet { defaults.set(networkBatteryRefreshInterval, forKey: "networkBatteryRefreshInterval") }
+    }
     @Published var refreshInterval: Int {
         didSet { defaults.set(refreshInterval, forKey: "refreshInterval") }
     }
@@ -337,6 +343,12 @@ final class AppSettings: ObservableObject {
             ? savedCodexRefreshInterval
             : 5
         codexManagedAccounts = Self.loadCodexManagedAccounts(from: defaults.data(forKey: "codexManagedAccounts"))
+        networkRefreshInterval = NetworkSamplingPolicy.savedInterval(
+            defaults.object(forKey: "networkRefreshInterval"), fallback: NetworkSamplingPolicy.defaultPluggedIn
+        )
+        networkBatteryRefreshInterval = NetworkSamplingPolicy.savedInterval(
+            defaults.object(forKey: "networkBatteryRefreshInterval"), fallback: NetworkSamplingPolicy.defaultBattery
+        )
         let savedInterval = defaults.integer(forKey: "refreshInterval")
         refreshInterval = Self.supportedRefreshIntervals.contains(savedInterval) ? savedInterval : 3
         powerSavingMode = defaults.object(forKey: "powerSavingMode") as? Bool ?? false

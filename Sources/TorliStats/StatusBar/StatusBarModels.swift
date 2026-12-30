@@ -18,10 +18,19 @@ struct StatusLine {
     let upload: Double
 }
 
-struct SystemStatusMetric {
+struct SystemStatusMetric: Equatable {
     let label: String
     let value: String
     let usage: Double?
+
+    // Fractional changes within the same label and color band draw identically.
+    private var colorBand: Int? {
+        usage.map { $0 > 80 ? 2 : ($0 >= 50 ? 1 : 0) }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.label == rhs.label && lhs.value == rhs.value && lhs.colorBand == rhs.colorBand
+    }
 
     static func percent(_ label: String, _ usage: Double?) -> Self {
         Self(label: label, value: usage.map { "\(Int($0))%" } ?? "—", usage: usage)

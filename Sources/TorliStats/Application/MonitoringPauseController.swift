@@ -56,8 +56,12 @@ final class MonitoringPauseController {
 
     init(settings: AppSettings) {
         self.settings = settings
+        // A relaunch during a locked session misses the earlier lock notification.
+        screenLocked = Self.sessionIsLocked
         if settings.manualMonitoringPaused {
             mode = .paused(.manual)
+        } else if screenLocked {
+            mode = .paused(.screenLocked)
         } else if Self.nightScheduleIsActive(
             at: Date(),
             isEnabled: settings.nightMonitoringPauseEnabled,
@@ -78,9 +82,15 @@ final class MonitoringPauseController {
         observers.forEach { center, observer in center.removeObserver(observer) }
     }
 
+    static var sessionIsLocked: Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+
     func start() {
         observeWorkspaceLifecycle()
         observeScreenLockLifecycle()
+        screenLocked = Self.sessionIsLocked
         evaluate(reconfigureTimers: true)
     }
 

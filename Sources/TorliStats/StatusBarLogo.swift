@@ -65,7 +65,18 @@ enum StatusBarStaticLogo: String, CaseIterable, Identifiable {
                   let cropped = cell.cropping(to: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)) else { return nil }
             let side = CGFloat(max(cropped.width, cropped.height))
             let size = NSSize(width: 18 * CGFloat(cropped.width) / side, height: 18 * CGFloat(cropped.height) / side)
-            let image = NSImage(cgImage: cropped, size: size)
+            // AppKit masks template art on every status item snapshot. Keep
+            // the native point size but do the atlas resampling just once.
+            let width = Int(ceil(size.width * 2))
+            let height = Int(ceil(size.height * 2))
+            guard let context = CGContext(data: nil, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.interpolationQuality = .high
+            context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let raster = context.makeImage() else { return nil }
+            let image = NSImage(cgImage: raster, size: size)
             image.isTemplate = true
             image.accessibilityDescription = title
             return image

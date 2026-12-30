@@ -67,7 +67,7 @@ extension TorliAppDelegate {
             guard let self else { return }
             self.typingStatusUpdateWorkItem = nil
             self.lastTypingStatusUpdate = Date()
-            self.updateStatusTitle(self.store.statusLine)
+            self.updateStatusTitle(self.store.statusLine, reuse: true)
         }
         typingStatusUpdateWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
@@ -77,7 +77,20 @@ extension TorliAppDelegate {
         let secondLine: NSAttributedString?
     }
 
-    private struct CodexStatusBarValue {
+    struct StatusBarCache {
+        var keys: [StatusBarMetricGroup: GroupKey] = [:]
+        var columns: [StatusBarMetricGroup: StatusBarTextLayout.Column] = [:]
+    }
+
+    enum GroupKey: Equatable {
+        case system([SystemStatusMetric])
+        case network(upload: String?, download: String?)
+        case temperature(Double?)
+        case typing(String)
+        case codex([CodexStatusBarValue])
+    }
+
+    struct CodexStatusBarValue: Equatable {
         let accountID: UUID
         let prefix: String
         let usedPercent: Double
@@ -126,8 +139,22 @@ extension TorliAppDelegate {
         runnerView.frame = button.cell?.imageRect(forBounds: button.bounds) ?? .zero
     }
 
-    func updateStatusTitle(_ line: StatusLine) {
+    // Settings and appearance changes invalidate all columns. Metric updates
+    // compare their display values before doing AppKit or CoreText layout.
+    func updateStatusTitle(_ line: StatusLine, reuse: Bool = false, networkOnly: Bool = false) {
         guard let button = statusItem.button else { return }
+        let incremental = networkOnly && statusBarCache.keys[.network] != nil
+        var keys: [StatusBarMetricGroup: GroupKey]
+        if incremental {
+            keys = statusBarCache.keys
+            keys[.network] = networkKey(line)
+        } else {
+            let codexValues = codexStatusBarValues()
+            keys = displayKeys(line: line, codexValues: codexValues)
+            updateTooltip(button, codexValues: codexValues)
+        }
+        if !reuse { statusBarCache = StatusBarCache() }
+        guard !reuse || keys != statusBarCache.keys else { return }
 
         let fontSize = settings.statusBarFontSize.pointSize
         let lineHeight = fontSize + 1
@@ -163,17 +190,21 @@ extension TorliAppDelegate {
             if button.imageHugsTitle { button.imageHugsTitle = false }
         }
 
-        let groups = settings.statusBarMetricOrder.compactMap { group -> StatusBarGroupContent? in
-            guard group != .logo else { return nil }
-            let content = statusBarGroupContent(for: group, line: line, attributes: commonAttributes)
-            return content.firstLine != nil || content.secondLine != nil ? content : nil
+        var columns: [StatusBarMetricGroup: StatusBarTextLayout.Column] = [:]
+        for (group, key) in keys {
+            if statusBarCache.keys[group] == key, let column = statusBarCache.columns[group] {
+                columns[group] = column
+                continue
+            }
+            let content = statusBarGroupContent(for: group, key: key, attributes: commonAttributes)
+            columns[group] = .init(top: content.firstLine ?? NSAttributedString(),
+                                   bottom: content.secondLine ?? NSAttributedString())
         }
+        statusBarCache = StatusBarCache(keys: keys, columns: columns)
+        let gap = statusBarSeparator("  ", attributes: commonAttributes).size().width
         let attributedTitle = NSMutableAttributedString(attributedString: StatusBarTextLayout.title(
-            top: groups.map { $0.firstLine ?? NSAttributedString() },
-            bottom: groups.map { $0.secondLine ?? NSAttributedString() },
-            attributes: commonAttributes,
-            gap: statusBarSeparator("  ", attributes: commonAttributes).size().width,
-            leadingInset: includesRunner ? statusBarSeparator("  ", attributes: commonAttributes).size().width : 0
+            columns: settings.statusBarMetricOrder.compactMap { columns[$0] },
+            attributes: commonAttributes, gap: gap, leadingInset: includesRunner ? gap : 0
         ))
         if attributedTitle.length == 0 && !includesRunner {
             attributedTitle.append(NSAttributedString(string: "Torli", attributes: commonAttributes))
@@ -184,6 +215,9 @@ extension TorliAppDelegate {
 
         if includesRunner { installRunnerFrame(statusLogoImage, in: button) }
 
+    }
+
+    private func updateTooltip(_ button: NSStatusBarButton, codexValues: [CodexStatusBarValue]) {
         var tooltipLines: [String] = []
         if settings.showCPUTemperatureStatusItem || settings.showGPUTemperatureStatusItem || settings.showFanStatusItem {
             if let reason = settings.sensorHelperRepairReason {
@@ -199,7 +233,6 @@ extension TorliAppDelegate {
             let count = typingStats.todayKeyCount.formatted(.number)
             tooltipLines.append(StatsL10n.format("status_bar.typing.tooltip", count))
         }
-        let codexValues = codexStatusBarValues()
         if !codexValues.isEmpty {
             let details = codexValues.map { value in
                 let used = Int(min(100, max(0, value.usedPercent)).rounded())
@@ -281,39 +314,66 @@ extension TorliAppDelegate {
         )
     }
 
+    private func networkKey(_ line: StatusLine) -> GroupKey? {
+        guard settings.showUpload || settings.showDownload else { return nil }
+        func rate(_ value: Double, arrow: String) -> String {
+            let formatted = formattedNetworkRate(value)
+            return (settings.showStatusBarMetricIcons ? arrow : "") + formatted.number + " " + formatted.unit
+        }
+        return .network(
+            upload: settings.showUpload ? rate(line.upload, arrow: "↑ ") : nil,
+            download: settings.showDownload ? rate(line.download, arrow: "↓ ") : nil
+        )
+    }
+
+    private func displayKeys(line: StatusLine, codexValues: [CodexStatusBarValue]) -> [StatusBarMetricGroup: GroupKey] {
+        var result: [StatusBarMetricGroup: GroupKey] = [:]
+        for group in settings.statusBarMetricOrder {
+            switch group {
+            case .system:
+                var metrics: [SystemStatusMetric] = []
+                if settings.showCPU { metrics.append(.init(label: "CPU", value: line.cpu, usage: store.cpu)) }
+                if settings.showMemory { metrics.append(.init(label: "MEM", value: line.memory, usage: store.memory)) }
+                if settings.showGPUStatusItem { metrics.append(.percent("GPU", store.gpu)) }
+                if settings.showDiskStatusItem { metrics.append(.percent("DSK", store.disk?.usage)) }
+                if settings.showFanStatusItem {
+                    metrics.append(.fan(rpm: settings.sensorHelperEnabled ? store.fanRPM : nil, maximum: store.fanMaxRPM))
+                }
+                if !metrics.isEmpty { result[group] = .system(metrics) }
+            case .network:
+                result[group] = networkKey(line)
+            case .cpuTemperature, .gpuTemperature:
+                let isCPU = group == .cpuTemperature
+                if isCPU ? settings.showCPUTemperatureStatusItem : settings.showGPUTemperatureStatusItem {
+                    result[group] = .temperature(settings.sensorHelperEnabled ? (isCPU ? store.cpuTemperature : store.gpuTemperature) : nil)
+                }
+            case .typing:
+                if settings.showTypingStatusItem, settings.typingStatsEnabled, typingStats.permissionStatus == .monitoring {
+                    result[group] = .typing(compactTypingCount(typingStats.todayKeyCount))
+                }
+            case .codex:
+                if !codexValues.isEmpty { result[group] = .codex(codexValues) }
+            case .logo: break
+            }
+        }
+        return result
+    }
+
     private func statusBarGroupContent(
         for group: StatusBarMetricGroup,
-        line: StatusLine,
+        key: GroupKey,
         attributes: [NSAttributedString.Key: Any]
     ) -> StatusBarGroupContent {
-        switch group {
-        case .system:
-            var metrics: [SystemStatusMetric] = []
-            if settings.showCPU { metrics.append(.init(label: "CPU", value: line.cpu, usage: store.cpu)) }
-            if settings.showMemory { metrics.append(.init(label: "MEM", value: line.memory, usage: store.memory)) }
-            if settings.showGPUStatusItem { metrics.append(.percent("GPU", store.gpu)) }
-            if settings.showDiskStatusItem { metrics.append(.percent("DSK", store.disk?.usage)) }
-            if settings.showFanStatusItem {
-                metrics.append(.fan(rpm: settings.sensorHelperEnabled ? store.fanRPM : nil, maximum: store.fanMaxRPM))
-            }
+        switch key {
+        case let .system(metrics):
             return systemGroup(metrics, attributes: attributes)
-
-        case .network:
-            let upload = formattedNetworkRate(line.upload)
-            let download = formattedNetworkRate(line.download)
-            let uploadPrefix = settings.showStatusBarMetricIcons ? "↑ " : ""
-            let downloadPrefix = settings.showStatusBarMetricIcons ? "↓ " : ""
+        case let .network(upload, download):
             return StatusBarGroupContent(
-                firstLine: settings.showUpload ? statusBarText("\(uploadPrefix)\(upload.number) \(upload.unit)", attributes: attributes) : nil,
-                secondLine: settings.showDownload ? statusBarText("\(downloadPrefix)\(download.number) \(download.unit)", attributes: attributes) : nil
+                firstLine: upload.map { statusBarText($0, attributes: attributes) },
+                secondLine: download.map { statusBarText($0, attributes: attributes) }
             )
-
-        case .cpuTemperature, .gpuTemperature:
+        case let .temperature(temperature):
             let isCPU = group == .cpuTemperature
-            guard isCPU ? settings.showCPUTemperatureStatusItem : settings.showGPUTemperatureStatusItem else {
-                return StatusBarGroupContent(firstLine: nil, secondLine: nil)
-            }
-            let temperature = settings.sensorHelperEnabled ? (isCPU ? store.cpuTemperature : store.gpuTemperature) : nil
             let needsRepair = settings.sensorHelperRepairReason != nil
             let value = temperature.map { String(format: "%.0f°C", $0) } ?? (needsRepair ? "⚠ --°C" : "--°C")
             return StatusBarGroupContent(
@@ -327,30 +387,12 @@ extension TorliAppDelegate {
                 )
             )
 
-        case .logo:
-            // The runner is provided through the status button's native image
-            // property; it is not part of the title text.
-            return StatusBarGroupContent(firstLine: nil, secondLine: nil)
-
-        case .typing:
-            guard settings.showTypingStatusItem,
-                  settings.typingStatsEnabled,
-                  typingStats.permissionStatus == .monitoring else {
-                return StatusBarGroupContent(firstLine: nil, secondLine: nil)
-            }
+        case let .typing(count):
             return StatusBarGroupContent(
                 firstLine: statusBarText(StatsL10n.text("status_bar.typing.label"), attributes: attributes),
-                secondLine: statusBarText(
-                    compactTypingCount(typingStats.todayKeyCount),
-                    attributes: attributes
-                )
+                secondLine: statusBarText(count, attributes: attributes)
             )
-
-        case .codex:
-            let values = codexStatusBarValues()
-            guard !values.isEmpty else {
-                return StatusBarGroupContent(firstLine: nil, secondLine: nil)
-            }
+        case let .codex(values):
             let labels = values.map { statusBarText($0.isStale ? "\($0.prefix)!" : $0.prefix, attributes: attributes) }
             let percentages = values.map { value in
                 let used = Int(min(100, max(0, value.usedPercent)).rounded())

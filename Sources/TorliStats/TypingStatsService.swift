@@ -112,7 +112,7 @@ public final class TypingStatsService: ObservableObject {
     func clearHistory() {
         dailyRecords = []
         lastInputAt = nil
-        speedTimestamps = []
+        resetSpeed()
         defaults.removeObject(forKey: Self.recordsKey)
         refreshPublishedValues()
     }
@@ -166,7 +166,6 @@ public final class TypingStatsService: ObservableObject {
         runLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        installSpeedTimer()
         permissionStatus = .monitoring
     }
 
@@ -179,6 +178,10 @@ public final class TypingStatsService: ObservableObject {
         }
         eventTap = nil
         runLoopSource = nil
+        resetSpeed()
+    }
+
+    private func resetSpeed() {
         speedTimer?.cancel()
         speedTimer = nil
         speedTimestamps = []
@@ -218,10 +221,20 @@ public final class TypingStatsService: ObservableObject {
         return !excludedKeyCodes.contains(keyCode)
     }
 
-    private func recordInput(at date: Date) {
+    func recordInput(at date: Date) {
         let dayID = Self.dayID(for: date)
-        var record = dailyRecords.first(where: { $0.dateID == dayID })
-            ?? TypingDailyRecord(dateID: dayID, keyCount: 0, activeSeconds: 0)
+        if dailyRecords.last?.dateID != dayID {
+            // Handle midnight, clock changes and time-zone changes without
+            // sorting and reducing a year of records on every keystroke.
+            trimRecords(now: date)
+            if !dailyRecords.contains(where: { $0.dateID == dayID }) {
+                dailyRecords.append(TypingDailyRecord(dateID: dayID, keyCount: 0, activeSeconds: 0))
+                dailyRecords.sort { $0.dateID < $1.dateID }
+            }
+            totalKeyCount = dailyRecords.reduce(0) { $0 + $1.keyCount }
+        }
+        guard let index = dailyRecords.lastIndex(where: { $0.dateID == dayID }) else { return }
+        var record = dailyRecords[index]
         record.keyCount += 1
         if let lastInputAt {
             let gap = date.timeIntervalSince(lastInputAt)
@@ -230,43 +243,47 @@ public final class TypingStatsService: ObservableObject {
             }
         }
         lastInputAt = date
-        replace(record)
-
+        dailyRecords[index] = record
+        todayKeyCount = record.keyCount
+        activeSeconds = record.activeSeconds
+        totalKeyCount += 1
         speedTimestamps.append(date)
         updateSpeed(now: date)
-        refreshPublishedValues()
         schedulePersistence()
     }
 
-    private func updateSpeed(now: Date) {
-        speedTimestamps.removeAll { now.timeIntervalSince($0) > Self.speedWindow }
-        let speed = speedTimestamps.count
-        if keysPerMinute != speed { keysPerMinute = speed }
-    }
+    var hasScheduledSpeedUpdate: Bool { speedTimer != nil }
 
-    private func installSpeedTimer() {
+    func updateSpeed(now: Date) {
+        speedTimestamps.removeAll { now.timeIntervalSince($0) >= Self.speedWindow }
+        if keysPerMinute != speedTimestamps.count { keysPerMinute = speedTimestamps.count }
+        guard let oldest = speedTimestamps.first else {
+            speedTimer?.cancel()
+            speedTimer = nil
+            return
+        }
+        guard speedTimer == nil else { return }
+        // Coalesce expirations within one second. An empty window never polls.
+        let delay = max(1, Self.speedWindow - now.timeIntervalSince(oldest))
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.schedule(deadline: .now() + delay, leeway: .milliseconds(100))
         timer.setEventHandler { [weak self] in
+            self?.speedTimer = nil
             self?.updateSpeed(now: Date())
         }
         timer.resume()
         speedTimer = timer
     }
 
-    private func replace(_ record: TypingDailyRecord) {
-        if let index = dailyRecords.firstIndex(where: { $0.dateID == record.dateID }) {
-            dailyRecords[index] = record
-        } else {
-            dailyRecords.append(record)
-        }
-        let cutoff = Calendar.current.date(byAdding: .day, value: -Self.retentionDays, to: Date()) ?? .distantPast
+    private func trimRecords(now: Date) {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -Self.retentionDays, to: now) ?? .distantPast
         let cutoffID = Self.dayID(for: cutoff)
-        dailyRecords = dailyRecords.filter { $0.dateID >= cutoffID }.sorted { $0.dateID < $1.dateID }
+        dailyRecords.removeAll { $0.dateID < cutoffID }
     }
 
     private func refreshPublishedValues() {
-        let today = dailyRecords.first(where: { $0.dateID == Self.dayID(for: Date()) })
+        let todayID = Self.dayID(for: Date())
+        let today = dailyRecords.last(where: { $0.dateID == todayID })
         todayKeyCount = today?.keyCount ?? 0
         activeSeconds = today?.activeSeconds ?? 0
         totalKeyCount = dailyRecords.reduce(0) { $0 + $1.keyCount }
@@ -275,11 +292,8 @@ public final class TypingStatsService: ObservableObject {
     private func loadRecords() {
         guard let data = defaults.data(forKey: Self.recordsKey),
               let records = try? JSONDecoder().decode([TypingDailyRecord].self, from: data) else { return }
-        let cutoff = Calendar.current.date(byAdding: .day, value: -Self.retentionDays, to: Date()) ?? .distantPast
-        let cutoffID = Self.dayID(for: cutoff)
-        dailyRecords = records
-            .filter { $0.dateID >= cutoffID }
-            .sorted { $0.dateID < $1.dateID }
+        dailyRecords = records.sorted { $0.dateID < $1.dateID }
+        trimRecords(now: Date())
     }
 
     private func schedulePersistence() {

@@ -2,7 +2,7 @@ import Foundation
 import IOKit
 
 enum IORegistryReader {
-    static func properties(matching className: String, recursive: Bool = false) -> [[String: Any]] {
+    static func properties(matching className: String, recursive: Bool = false, property: String? = nil) -> [[String: Any]] {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(className), &iterator) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(iterator) }
@@ -12,6 +12,12 @@ enum IORegistryReader {
             var identifier: UInt64 = 0
             if IORegistryEntryGetRegistryEntryID(entry, &identifier) == KERN_SUCCESS,
                !visited.insert(identifier).inserted { return }
+            if let property {
+                if let value = IORegistryEntryCreateCFProperty(entry, property as CFString, kCFAllocatorDefault, 0) {
+                    result.append([property: value.takeRetainedValue()])
+                }
+                return
+            }
             var properties: Unmanaged<CFMutableDictionary>?
             if IORegistryEntryCreateCFProperties(entry, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
                let value = properties?.takeRetainedValue() as? [String: Any] { result.append(value) }

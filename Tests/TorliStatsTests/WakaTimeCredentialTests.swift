@@ -46,6 +46,16 @@ final class WakaTimeCredentialTests: XCTestCase {
         }
     }
 
+    func testPausedLaunchDefersReadingCredentialsUntilResume() {
+        var reads = 0
+        let store = WakaTimeUsageStore(apiKeyProvider: { reads += 1; return nil }, rangeProvider: { .last30Days })
+        store.setAutomaticRefreshPaused(true)
+        store.start(isEnabled: true)
+        XCTAssertEqual(reads, 0)
+        store.setAutomaticRefreshPaused(false)
+        XCTAssertEqual(reads, 1)
+    }
+
     func testConstructionAndDisabledSynchronizationNeverReadCredentials() {
         var reads = 0
         let store = WakaTimeUsageStore(apiKeyProvider: { reads += 1; return nil }, rangeProvider: { .last30Days })

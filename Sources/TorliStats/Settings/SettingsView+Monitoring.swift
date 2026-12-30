@@ -3,6 +3,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension SettingsView {
+    private func networkIntervalPicker(_ label: String, selection: Binding<Int>) -> some View {
+        Picker(StatsL10n.text(label), selection: selection) {
+            ForEach(NetworkSamplingPolicy.choices, id: \.self) { seconds in
+                Text(seconds == 0 ? StatsL10n.text("monitoring.network_follow")
+                     : StatsL10n.format("monitoring.seconds", seconds)).tag(seconds)
+            }
+        }
+        .pickerStyle(.menu)
+        .fixedSize()
+    }
+
     var monitoringSection: some View {
         SettingsSection(title: StatsL10n.text("settings.category.monitoring")) {
             VStack(alignment: .leading, spacing: 12) {
@@ -30,6 +41,11 @@ extension SettingsView {
                     .frame(width: 80)
                     Toggle(StatsL10n.text("monitoring.low_battery_saving"), isOn: $settings.lowBatterySavingEnabled)
                 }
+                HStack(spacing: 10) {
+                    SettingsFieldLabel(StatsL10n.text("monitoring.network_interval"), width: 126)
+                    networkIntervalPicker("monitoring.network_ac", selection: $settings.networkRefreshInterval)
+                    networkIntervalPicker("monitoring.network_battery", selection: $settings.networkBatteryRefreshInterval)
+                }
                 if settings.lowBatterySavingEnabled {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         SettingsFieldLabel(StatsL10n.text("monitoring.low_battery_threshold"), width: 126)
@@ -47,19 +63,23 @@ extension SettingsView {
 
                 Divider()
 
-                Toggle(StatsL10n.text("monitoring.manual_pause"), isOn: $settings.manualMonitoringPaused)
+                HStack(spacing: 16) {
+                    Toggle(StatsL10n.text("monitoring.manual_pause"), isOn: $settings.manualMonitoringPaused)
+                    Toggle(StatsL10n.text("monitoring.background_refresh"), isOn: $settings.backgroundMonitoringEnabled)
+                    Toggle(StatsL10n.text("monitoring.adaptive_sampling"), isOn: $settings.adaptiveSamplingEnabled)
+                    Toggle(StatsL10n.text("monitoring.night_pause"), isOn: $settings.nightMonitoringPauseEnabled)
+                }
+                .lineLimit(1)
+
                 if settings.manualMonitoringPaused {
                     SettingsInlineHint(text: StatsL10n.text("monitoring.manual_pause_hint"), icon: "pause.circle")
                 }
-                Toggle(StatsL10n.text("monitoring.background_refresh"), isOn: $settings.backgroundMonitoringEnabled)
                 if !settings.backgroundMonitoringEnabled {
                     SettingsInlineHint(text: StatsL10n.text("monitoring.background_refresh_hint"), icon: "moon")
                 }
-                Toggle(StatsL10n.text("monitoring.adaptive_sampling"), isOn: $settings.adaptiveSamplingEnabled)
                 if settings.adaptiveSamplingEnabled {
                     SettingsInlineHint(text: StatsL10n.text("monitoring.adaptive_sampling_hint"), icon: "waveform.path.ecg")
                 }
-                Toggle(StatsL10n.text("monitoring.night_pause"), isOn: $settings.nightMonitoringPauseEnabled)
                 if settings.nightMonitoringPauseEnabled {
                     HStack(spacing: 10) {
                         SettingsFieldLabel(StatsL10n.text("monitoring.pause_schedule"), width: 126)

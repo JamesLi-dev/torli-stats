@@ -4,6 +4,22 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-30
+
+### English
+
+- Set separate network speed refresh intervals in Settings → Monitoring. The defaults are 2 seconds on power and 3 seconds on battery. Choose 1, 2, 3 or 5 seconds, or match the system monitoring interval.
+- Network speed can now refresh without resampling CPU, memory or sensors. The app also skips redundant menu bar redraws and stops updating typing speed when idle to reduce background CPU wakeups.
+- The app now keeps monitoring paused if it restarts while the screen is locked.
+- The four monitoring checkboxes now share one row, with hints and the night schedule below.
+
+### 中文
+
+- 可在「设置 → 监控」中单独设置网速刷新间隔，接电默认 2 秒，使用电池时默认 3 秒。可选 1、2、3、5 秒，或跟随系统监控间隔。
+- 刷新网速时无需重复采集 CPU、内存和传感器数据。菜单栏跳过不必要的重绘，停止输入后也会在键速归零时停止刷新，减少后台 CPU 唤醒。
+- 修复了锁屏期间重启应用后监控可能意外恢复的问题。
+- 四个监控选项改为单行排列，提示文字和夜间暂停时段保留在下方。
+
 ## [2.0.2] - 2026-12-30
 
 ### English

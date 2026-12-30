@@ -267,6 +267,16 @@ public final class WakaTimeUsageStore: ObservableObject {
         }
     }
 
+    /// A locked login keychain can block even a noninteractive read. When
+    /// launching paused, resume via setAutomaticRefreshPaused after unlock.
+    func start(isEnabled: Bool) {
+        if automaticRefreshPaused {
+            self.isEnabled = isEnabled
+        } else {
+            synchronize(isEnabled: isEnabled)
+        }
+    }
+
     func synchronize(isEnabled: Bool) {
         guard isEnabled else {
             self.isEnabled = false
