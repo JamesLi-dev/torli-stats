@@ -4,6 +4,16 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-30
+
+### English
+
+- The update window now shows the English and Chinese release notes without commit IDs, comparison links, or version sync details.
+
+### 中文
+
+- 更新窗口只展示英文和中文更新说明，隐藏提交编号、对比链接和版本同步信息。
+
 ## [2.0.1] - 2026-12-30
 
 ### English

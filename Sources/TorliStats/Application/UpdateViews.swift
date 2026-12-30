@@ -86,6 +86,8 @@ struct UpdateReleaseNoteLine: Equatable {
     static func parse(_ notes: String) -> [Self] {
         var result: [Self] = []
         var fence: String?
+        var languageLevel: Int?
+        var includeSection = true
         for rawLine in notes.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { continue }
@@ -95,25 +97,45 @@ struct UpdateReleaseNoteLine: Equatable {
                     fence = nil
                 } else if fence == nil {
                     fence = marker
-                } else {
+                } else if includeSection {
                     result.append(Self(kind: .code, text: String(rawLine)))
                 }
                 continue
             }
             if fence != nil {
-                result.append(Self(kind: .code, text: String(rawLine)))
+                if includeSection { result.append(Self(kind: .code, text: String(rawLine))) }
                 continue
             }
             let hashes = line.prefix(while: { $0 == "#" }).count
             if (1...6).contains(hashes), line.dropFirst(hashes).first?.isWhitespace == true {
-                result.append(Self(kind: .heading, text: String(line.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)))
-            } else if let first = line.first, "-*+".contains(first), line.dropFirst().first?.isWhitespace == true {
+                let title = String(line.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)
+                if title.lowercased() == "english" || title == "中文" {
+                    // Discard the release preamble only once a language section exists.
+                    if languageLevel == nil { result.removeAll() }
+                    languageLevel = hashes
+                    includeSection = true
+                } else if let languageLevel, hashes <= languageLevel {
+                    includeSection = false
+                }
+                if includeSection { result.append(Self(kind: .heading, text: title)) }
+                continue
+            }
+            guard includeSection else { continue }
+            if let first = line.first, "-*+".contains(first), line.dropFirst().first?.isWhitespace == true {
                 result.append(Self(kind: .bullet, text: String(line.dropFirst()).trimmingCharacters(in: .whitespaces)))
-            } else {
+            } else if !isReleaseMetadata(line) {
                 result.append(Self(kind: .paragraph, text: line))
             }
         }
         return result
+    }
+
+    // Older releases have bilingual paragraphs without language headings.
+    private static func isReleaseMetadata(_ line: String) -> Bool {
+        line.hasPrefix("Core revision / 基础提交") || line.hasPrefix("Changes / 提交范围")
+            || line.hasPrefix("Changes / 基础提交范围")
+            || (line.hasPrefix("[Community ") && line.contains(" / 基础版 "))
+            || line == "Pro-specific features are unchanged." || line == "Pro 专属功能保持不变。"
     }
 }
 
