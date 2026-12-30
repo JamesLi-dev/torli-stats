@@ -228,7 +228,9 @@ struct SettingsView: View {
                 typingStats: typingStats,
                 wakaTimeUsageStore: wakaTimeUsageStore,
                 codexTokenActivityService: codexTokenActivityService,
-                selectedTab: $navigation.selectedStatisticsTab
+                selectedTab: $navigation.selectedStatisticsTab,
+                typingEnabled: $settings.typingStatsEnabled,
+                requestTypingPermission: onRequestTypingStatsPermission
             )
         case .notes:
             settingsPage {

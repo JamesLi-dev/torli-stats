@@ -1,95 +1,99 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 extension SettingsView {
+    @ViewBuilder
     var systemSection: some View {
-        SettingsSection(title: StatsL10n.text("settings.category.system")) {
-            VStack(alignment: .leading, spacing: 10) {
-                Toggle(StatsL10n.text("settings.system.launch_at_login"), isOn: Binding(
-                    get: { settings.launchAtLogin },
-                    set: { settings.setLaunchAtLogin($0) }
-                ))
+        SettingsSection(title: "settings.system.general") {
+            SettingsLabeledSwitch(title: StatsL10n.text("settings.system.launch_at_login"), isOn: Binding(
+                get: { settings.launchAtLogin },
+                set: { settings.setLaunchAtLogin($0) }
+            ))
+            .frame(minHeight: SettingsLayoutMetrics.rowHeight)
 
-                Divider()
+            Divider()
 
-                HStack(spacing: 8) {
-                    Toggle(StatsL10n.text("settings.system.enable_typing"), isOn: Binding(
-                        get: { settings.typingStatsEnabled },
-                        set: { enabled in
-                            settings.typingStatsEnabled = enabled
-                            if enabled {
-                                onRequestTypingStatsPermission()
-                            }
-                        }
-                    ))
-                    Text(typingStats.permissionStatus.description)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                }
-                SettingsStatusMessage(
-                    text: StatsL10n.text("settings.system.typing_privacy"),
-                    icon: "hand.raised",
-                    tint: .secondary
-                )
-                HStack(spacing: 8) {
-                    if typingStats.permissionStatus == .needsPermission {
-                        Button(StatsL10n.text("settings.system.open_input_monitoring")) {
-                            typingStats.openInputMonitoringSettings()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button(StatsL10n.text("settings.system.recheck")) {
-                            onRequestTypingStatsPermission()
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    Button(StatsL10n.text("settings.system.clear_typing"), role: .destructive) {
-                        typingStats.clearHistory()
-                    }
+            SettingsLabeledSwitch(title: StatsL10n.text("menu.privacy_mode"), isOn: $settings.privacyMode)
+                .frame(minHeight: SettingsLayoutMetrics.rowHeight)
+            SettingsInlineHint(text: StatsL10n.text("settings.system.privacy_hint"), icon: "eye.slash")
+        }
+
+        SettingsSection(title: "settings.system.about_updates") {
+            aboutRow
+            Divider()
+            SettingsLabeledSwitch(
+                title: StatsL10n.text("settings.system.automatic_updates"),
+                isOn: $settings.automaticUpdateChecks
+            )
+            .frame(minHeight: SettingsLayoutMetrics.rowHeight)
+            .disabled(!updateChecker.checksAvailable)
+
+            PrivateUpdateChannel.current?.credentialSettings()
+            SettingsActionRow {
+                SettingsInlineHint(text: updateChecker.status.description, icon: "arrow.triangle.2.circlepath")
+            } actions: {
+                Button(StatsL10n.text("settings.system.check_updates"), action: onCheckForUpdates)
                     .buttonStyle(.bordered)
-                    .tint(.red)
-                    .disabled(typingStats.totalKeyCount == 0)
-                }
-
-                Divider()
-
-                HStack(spacing: 8) {
-                    Toggle(StatsL10n.text("settings.system.automatic_updates"), isOn: $settings.automaticUpdateChecks)
-                        .disabled(!updateChecker.checksAvailable)
-                    Spacer(minLength: 0)
-                    Button(StatsL10n.text("settings.system.check_updates")) {
-                        onCheckForUpdates()
-                    }
-                    .buttonStyle(.bordered)
+                    .fixedSize()
                     .disabled(!updateChecker.checksAvailable || updateChecker.status == .checking)
-                }
-                PrivateUpdateChannel.current?.credentialSettings()
-                SettingsStatusMessage(
-                    text: updateChecker.status.description,
-                    icon: "arrow.triangle.2.circlepath",
-                    tint: .secondary
-                )
+            }
+        }
 
-                Divider()
-
+        SettingsSection(title: "settings.backup.title") {
+            SettingsActionRow {
+                Label(StatsL10n.text("settings.backup.encrypted"), systemImage: "lock.doc")
+            } actions: {
+                Button(StatsL10n.text("settings.backup.export")) { exportSettingsBackup() }
+                Button(StatsL10n.text("settings.backup.import")) { importSettingsBackup() }
+            }
+            SettingsInlineHint(text: StatsL10n.text("settings.backup.summary"))
+            DisclosureGroup(StatsL10n.text("settings.backup.scope")) {
                 Text(StatsL10n.text("settings.backup.description"))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Button(StatsL10n.text("settings.backup.export")) { exportSettingsBackup() }
-                    Button(StatsL10n.text("settings.backup.import")) { importSettingsBackup() }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, SettingsLayoutMetrics.rowSpacing)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            Divider()
+            SettingsActionRow {
+                Label {
+                    Text(StatsL10n.text("settings.system.reset_hint"))
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
                 }
-
-                Divider()
-
-                SettingsDestructiveActionRow(
+            } actions: {
+                SettingsDestructiveButton(
                     title: StatsL10n.text("settings.system.restore_defaults"),
-                    actionTitle: StatsL10n.text("settings.system.restore_defaults")
+                    confirmation: StatsL10n.text("settings.system.reset_title"),
+                    message: StatsL10n.text("settings.system.reset_message")
                 ) {
                     settings.resetToDefaults()
                 }
             }
+        }
+    }
+
+    private var aboutRow: some View {
+        let info = AppAboutInfo(sensorHelperEnabled: settings.sensorHelperEnabled)
+        return SettingsActionRow {
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(info.name).font(.system(size: 15, weight: .semibold))
+                    Text(StatsL10n.format("settings.system.version", info.version, info.architecture))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } actions: {
+            Button(StatsL10n.text("about.copy_diagnostics"), action: info.copyDiagnostics)
+            Button(StatsL10n.text("about.third_party_licenses"), action: info.openLicenses)
         }
     }
 }

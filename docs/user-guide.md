@@ -82,12 +82,12 @@ SKIP_INSTALL=1 ./build-app.sh
 
 #### 4.2 如何授权
 
-1. 打开 **状态栏右键菜单 > 设置 > 系统**。
-2. 打开 **Enable Typing Statistics**。
-3. 点击 **Open Input Monitoring Settings**，或者在系统设置中进入：
+1. 右键点击状态栏，打开 **设置 > 统计 > 输入统计**。
+2. 打开 **启用输入统计**。
+3. 点击 **打开输入监控设置**，或者在系统设置中进入：
    **System Settings > Privacy & Security > Input Monitoring**。
 4. 打开 **Torli Stats** 的开关。
-5. 返回 Torli Stats，点击 **Recheck**；必要时退出并重新启动应用。
+5. 返回 Torli Stats，点击 **重新检测**。必要时退出并重新启动应用。
 
 如果 Dashboard 显示“需要输入监控权限”，可以直接点击空状态右侧的跳转按钮。
 
@@ -334,12 +334,12 @@ The app does not read or save typed text, characters, clipboard contents, or the
 
 #### 4.2 How to grant it
 
-1. Open **Menu-bar right-click menu > Settings > System**.
+1. Right-click the menu bar item and open **Settings > Statistics > Typing**.
 2. Turn on **Enable Typing Statistics**.
 3. Click **Open Input Monitoring Settings**, or open:
    **System Settings > Privacy & Security > Input Monitoring**.
 4. Enable **Torli Stats**.
-5. Return to Torli Stats and click **Recheck**; relaunch the app if necessary.
+5. Return to Torli Stats and click **Check Again**. Relaunch the app if necessary.
 
 If the Dashboard shows that Input Monitoring is required, use the action button on the empty state to open the relevant settings page.
 

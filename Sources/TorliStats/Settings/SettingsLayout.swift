@@ -148,6 +148,7 @@ struct SettingsToggleRow: View {
 struct SettingsLabeledSwitch: View {
     let title: String
     @Binding var isOn: Bool
+    var status: (text: String, color: Color)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -155,7 +156,13 @@ struct SettingsLabeledSwitch: View {
                 .buttonStyle(.plain)
                 .focusable(false)
                 .accessibilityHidden(true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let status {
+                Circle().fill(status.color).frame(width: 7, height: 7)
+                    .padding(.leading, 5)
+                    .accessibilityHidden(true)
+                Text(status.text).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
             Toggle(title, isOn: $isOn)
                 .toggleStyle(.switch)
                 .labelsHidden()

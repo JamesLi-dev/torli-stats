@@ -12,6 +12,8 @@ All notable changes to Torli Stats are documented here.
 - Menu Bar and Dashboard now group display options separately from item order. Drag enabled items across columns to reorder them, or restore the default order from the section header.
 - Monitoring now shows refresh intervals for power and battery side by side. Process count and sorting share one row, and sensor readings take up less space.
 - The Developer and Speed Test pages use more compact layouts with clearer labels, aligned controls and more room for account details and test results.
+- Typing controls moved from System to Settings → Statistics → Typing. You can check Input Monitoring access alongside your stats. Turning off tracking keeps your history, and clearing it now requires confirmation.
+- System now groups settings under General, About & Updates, and Backup & Restore. You can toggle Privacy Mode, copy diagnostics and review what an encrypted backup includes. Restoring defaults now requires confirmation.
 
 ### 中文
 
@@ -19,6 +21,8 @@ All notable changes to Torli Stats are documented here.
 - 状态栏和面板将显示选项与排序分开。已启用的项目支持跨列拖动，点击排序区标题旁的「恢复默认顺序」即可重置。
 - 监控页并排显示接电和电池供电时的刷新间隔。进程数量与排序依据合并为一行，传感器读数排列更紧凑。
 - 开发统计和网络测速页统一了标签、控件和操作按钮的间距与对齐方式，方便查看账号信息和测速结果。
+- 输入统计开关和输入监控权限检查从「系统」移至「设置 → 统计 → 输入统计」。关闭统计会保留历史记录，清除记录前需再次确认。
+- 「系统」页分为「通用」「关于与更新」和「备份与恢复」三组，可切换隐私模式、复制诊断信息、查看加密备份范围。恢复默认设置前需再次确认。
 
 ## [2.0.6] - 2026-12-30
 

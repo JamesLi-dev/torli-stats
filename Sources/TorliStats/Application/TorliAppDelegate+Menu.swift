@@ -140,33 +140,36 @@ extension TorliAppDelegate {
     }
 
     @objc private func showAbout() {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? StatsL10n.text("about.development_version")
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
-        let system = ProcessInfo.processInfo.operatingSystemVersion
-        let sensorStatus = StatsL10n.text(settings.sensorHelperEnabled ? "about.sensor.authorized" : "about.sensor.unavailable")
+        let info = AppAboutInfo(sensorHelperEnabled: settings.sensorHelperEnabled)
         let alert = NSAlert()
-        alert.messageText = "Torli Stats"
-        alert.informativeText = StatsL10n.format(
-            "about.diagnostic", version, build, appArchitecture,
-            system.majorVersion, system.minorVersion, system.patchVersion, sensorStatus
-        )
+        alert.messageText = info.name
+        alert.informativeText = info.diagnostics
         alert.addButton(withTitle: StatsL10n.text("about.ok"))
         alert.addButton(withTitle: StatsL10n.text("about.copy_diagnostics"))
         alert.addButton(withTitle: StatsL10n.text("about.third_party_licenses"))
 
         switch alert.runModal() {
         case .alertSecondButtonReturn:
-            copyDiagnosticInfo(version: version, build: build, sensorStatus: sensorStatus)
+            info.copyDiagnostics()
         case .alertThirdButtonReturn:
-            if let noticeURL = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "md") {
-                NSWorkspace.shared.open(noticeURL)
-            }
+            info.openLicenses()
         default:
             break
         }
     }
 
-    private var appArchitecture: String {
+    @objc private func quitApplication() {
+        NSApp.terminate(nil)
+    }
+}
+
+struct AppAboutInfo {
+    let sensorHelperEnabled: Bool
+    let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Torli Stats"
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        ?? StatsL10n.text("about.development_version")
+
+    var architecture: String {
         #if arch(arm64)
         return "Apple Silicon"
         #elseif arch(x86_64)
@@ -176,16 +179,24 @@ extension TorliAppDelegate {
         #endif
     }
 
-    private func copyDiagnosticInfo(version: String, build: String, sensorStatus: String) {
+    var diagnostics: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
         let system = ProcessInfo.processInfo.operatingSystemVersion
-        let diagnostic = StatsL10n.format(
-            "about.diagnostic", version, build, appArchitecture,
+        let sensorStatus = StatsL10n.text(sensorHelperEnabled ? "about.sensor.authorized" : "about.sensor.unavailable")
+        return StatsL10n.format(
+            "about.diagnostic", version, build, architecture,
             system.majorVersion, system.minorVersion, system.patchVersion, sensorStatus
         )
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(diagnostic, forType: .string)
     }
-    @objc private func quitApplication() {
-        NSApp.terminate(nil)
+
+    func copyDiagnostics() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(diagnostics, forType: .string)
+    }
+
+    func openLicenses() {
+        if let url = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "md") {
+            NSWorkspace.shared.open(url)
+        }
     }
 }

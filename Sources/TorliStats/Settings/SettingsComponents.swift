@@ -176,25 +176,24 @@ struct SettingsStatusMessage: View {
     }
 }
 
-struct SettingsDestructiveActionRow: View {
+struct SettingsDestructiveButton: View {
     let title: String
-    let actionTitle: String
+    let confirmation: String
+    let message: String
     let action: () -> Void
+    @State private var confirming = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.red)
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            Button(actionTitle, role: .destructive, action: action)
-                .buttonStyle(.bordered)
-                .tint(.red)
-        }
-        .padding(.vertical, 3)
+        Button(title + "…") { confirming = true }
+            .buttonStyle(.bordered)
+            .foregroundStyle(.red)
+            .fixedSize()
+            .alert(confirmation, isPresented: $confirming) {
+                Button(StatsL10n.text("common.cancel"), role: .cancel) {}
+                Button(title, role: .destructive, action: action)
+            } message: {
+                Text(message)
+            }
     }
 }
 

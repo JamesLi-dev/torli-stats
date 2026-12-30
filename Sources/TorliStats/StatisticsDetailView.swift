@@ -26,6 +26,8 @@ struct StatisticsSettingsPage: View {
     @ObservedObject var wakaTimeUsageStore: WakaTimeUsageStore
     let codexTokenActivityService: CodexTokenActivityService
     @Binding var selectedTab: StatisticsDetailTab
+    @Binding var typingEnabled: Bool
+    let requestTypingPermission: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsLayoutMetrics.sectionSpacing) {
@@ -44,17 +46,84 @@ struct StatisticsSettingsPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Group {
-                switch selectedTab {
-                case .typing:
-                    StatisticsContent(tab: .typing, typing: typingStats, development: wakaTimeUsageStore, codexActivity: codexTokenActivityService)
-                case .development:
-                    StatisticsContent(tab: .development, typing: typingStats, development: wakaTimeUsageStore, codexActivity: codexTokenActivityService)
-                }
+            if selectedTab == .typing {
+                TypingSettingsCard(
+                    enabled: $typingEnabled,
+                    status: typingStats.permissionStatus,
+                    openSettings: typingStats.openInputMonitoringSettings,
+                    requestPermission: requestTypingPermission
+                )
             }
+            StatisticsContent(
+                tab: selectedTab, typing: typingStats, development: wakaTimeUsageStore,
+                codexActivity: codexTokenActivityService, showsPermissionStatus: false
+            )
             .frame(maxWidth: .infinity, alignment: .topLeading)
+            if selectedTab == .typing {
+                SettingsActionRow {
+                    Text(StatsL10n.text("settings.typing.history_hint"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } actions: {
+                    SettingsDestructiveButton(
+                        title: StatsL10n.text("settings.system.clear_typing"),
+                        confirmation: StatsL10n.text("settings.typing.clear_title"),
+                        message: StatsL10n.text("settings.typing.clear_message")
+                    ) {
+                        typingStats.clearHistory()
+                    }
+                    .disabled(typingStats.totalKeyCount == 0)
+                }
+                .padding(.horizontal, 4)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+struct TypingSettingsCard: View {
+    @Binding var enabled: Bool
+    let status: TypingStatsPermissionStatus
+    let openSettings: () -> Void
+    let requestPermission: () -> Void
+
+    private var indicator: (text: String, color: Color) {
+        switch status {
+        case .monitoring: return (StatsL10n.text("settings.typing.active"), .green)
+        case .disabled: return (StatsL10n.text("settings.typing.off"), .secondary)
+        case .needsPermission, .paused, .unavailable: return (status.description, .orange)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppMetrics.sectionSpacing) {
+            SettingsLabeledSwitch(
+                title: StatsL10n.text("settings.system.enable_typing"),
+                isOn: Binding(
+                    get: { enabled },
+                    set: { value in
+                        enabled = value
+                        if value { requestPermission() }
+                    }
+                ),
+                status: indicator
+            )
+            .frame(minHeight: SettingsLayoutMetrics.rowHeight)
+            if !enabled || status == .needsPermission || status == .unavailable {
+                SettingsInlineHint(text: StatsL10n.text("settings.system.typing_privacy"), icon: "hand.raised")
+            }
+            if enabled && (status == .needsPermission || status == .unavailable) {
+                HStack(spacing: 8) {
+                    Button(StatsL10n.text("settings.system.open_input_monitoring"), action: openSettings)
+                        .buttonStyle(.borderedProminent)
+                    Button(StatsL10n.text("settings.system.recheck"), action: requestPermission)
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(AppMetrics.sectionPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsCardSurface()
     }
 }
 
@@ -129,19 +198,22 @@ private struct StatisticsContent: View {
     @ObservedObject var typing: TypingStatsService
     @ObservedObject var development: WakaTimeUsageStore
     let codexActivity: CodexTokenActivityService
+    var showsPermissionStatus = true
     var body: some View {
         if let provider = FeatureRegistry.shared.statistics {
             provider.details(tab: tab, typing: typing, development: development, codexActivity: codexActivity)
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 if tab == .typing {
-                    DetailSection(title: StatsL10n.text("statistics.today_input"), subtitle: typing.permissionStatus.description) {
+                    DetailSection(title: StatsL10n.text("statistics.today_input"), subtitle: showsPermissionStatus ? typing.permissionStatus.description : nil) {
                         DetailMetricGrid(items: [
                             (StatsL10n.text("statistics.typing.key_count"), StatisticsFormatting.compactNumber(typing.todayKeyCount)),
                             (StatsL10n.text("statistics.active_time"), StatisticsFormatting.compactDuration(typing.activeSeconds)),
                             ("KPM", String(typing.keysPerMinute))
                         ])
-                        Text(StatsL10n.text("statistics.typing.privacy")).font(.caption).foregroundStyle(.secondary)
+                        if showsPermissionStatus || typing.permissionStatus == .monitoring || typing.permissionStatus == .paused {
+                            Text(StatsL10n.text("statistics.typing.privacy")).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 } else {
                     DetailSection(title: StatsL10n.text("statistics.today_development"), subtitle: development.state.statusText) {
