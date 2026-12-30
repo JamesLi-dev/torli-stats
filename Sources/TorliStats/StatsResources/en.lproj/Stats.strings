@@ -7,6 +7,9 @@
 "settings.language.restart" = "Restart";
 "settings.appearance.title" = "Appearance";
 "settings.appearance.theme" = "Theme";
+"settings.appearance.display" = "Display Settings";
+"settings.appearance.font" = "%@ text";
+"settings.appearance.density" = "%@ density";
 "settings.category.appearance" = "Appearance";
 "settings.category.status_bar" = "Menu Bar";
 "settings.category.dashboard" = "Dashboard";
@@ -80,7 +83,8 @@
 "network.query" = "Look up via IPQuery";
 "network.retry" = "Lookup failed · Retry";
 "network.copy" = "Copy IP address";
-"network.auto_lookup" = "Look up public IP via IPQuery when opening network details";
+"network.auto_lookup" = "Auto-check public IP via IPQuery";
+"network.auto_lookup_help" = "Opening network details triggers a lookup. IPQuery sees your public IP and returns an approximate location and ISP. Results stay in memory for 10 minutes. Disabled in privacy mode.";
 "network.lookup_help" = "IPQuery sees your public IP and returns an approximate location and ISP. Results stay in memory for 10 minutes. Disabled in privacy mode.";
 "dashboard.fan" = "Fan";
 "dashboard.sensor_unavailable" = "Sensor unavailable";
@@ -155,10 +159,20 @@
 "wakatime.cached_input" = "Cached";
 "wakatime.output" = "Output";
 
+"monitoring.frequency" = "Refresh Intervals";
+"monitoring.system_interval" = "System monitoring";
+"monitoring.network_plugged_in" = "Network speed when plugged in";
+"monitoring.network_on_battery" = "Network speed on battery";
+"monitoring.power_and_activity" = "Monitoring & Energy";
+"monitoring.energy" = "Energy";
+"monitoring.schedule" = "Schedule";
+"monitoring.until" = "to";
+"monitoring.process_settings" = "Processes";
 "monitoring.network_interval" = "Network speed";
 "monitoring.network_ac" = "Plugged in";
 "monitoring.network_battery" = "Battery";
 "monitoring.network_follow" = "Follow monitoring";
+"monitoring.network_follow_short" = "Follow";
 "monitoring.plugged_in_interval" = "Plugged-in interval";
 "monitoring.battery_interval" = "Battery interval";
 "monitoring.seconds" = "%lld sec";
@@ -434,6 +448,7 @@
 "codex.settings.display_name" = "Display Name";
 "codex.settings.choose" = "Choose";
 "codex.settings.test_connection" = "Test Connection";
+"codex.settings.interval" = "Refresh interval";
 "codex.settings.auto_refresh" = "Automatic Refresh";
 "codex.settings.enable_auto_refresh" = "Enable automatic Codex refresh";
 "codex.settings.refresh_interval" = "Every %lld minutes";
@@ -470,6 +485,7 @@
 "codex.home.no_refresh" = "No successful refresh yet";
 "codex.home.path" = "Codex Home: %@";
 
+"sensor.settings.readings" = "Readings";
 "sensor.settings.title" = "Sensors";
 "sensor.settings.helper_running" = "Helper is running";
 "sensor.settings.helper_reinstall_required" = "Helper needs to be reinstalled";
@@ -584,6 +600,9 @@
 "monitoring.pause_resume.display_sleep" = "Display asleep; monitoring resumes when it wakes";
 "monitoring.pause_resume.screen_locked" = "Screen locked; monitoring resumes when unlocked";
 
+"settings.dashboard.display" = "Dashboard Display";
+"settings.dashboard.details" = "Module Options";
+"settings.dashboard.order" = "Module Order";
 "settings.dashboard_modules" = "Dashboard Modules";
 "settings.refresh_interval_hint" = "Shorter update intervals provide fresher data but slightly increase power and resource use.";
 "settings.system.launch_at_login" = "Launch at Login";
@@ -603,7 +622,9 @@
 "settings.status_bar.usage_colors" = "Use Threshold Colors";
 "settings.status_bar.codex_progress" = "Codex Progress";
 "settings.status_bar.typing" = "Typing Statistics";
-"settings.status_bar.codex_display" = "Codex Display";
+"settings.status_bar.appearance" = "Display Settings";
+"settings.status_bar.codex_metric" = "Metric";
+"settings.status_bar.codex_display" = "Display Mode";
 "settings.status_bar.codex_account_count" = "Accounts";
 "settings.status_bar.system_metrics_style" = "System Metrics Style";
 "settings.status_bar.display_style" = "Display Style";
@@ -817,6 +838,9 @@
 "speed.writeFailed" = "Could not delete records. Check file permissions.";
 "speed.damaged" = "Skipped damaged or incompatible records.";
 "speed.latest" = "Last test";
+"speed.time_source" = "Time / Server";
+"speed.peak_short" = "Peak";
+"speed.rating" = "Score";
 "speed.history" = "Test history";
 "speed.local" = "Stored on this Mac. Keeps the last 100 quick tests by default.";
 "speed.delete" = "Delete test";

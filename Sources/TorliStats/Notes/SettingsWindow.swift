@@ -262,7 +262,7 @@ struct NotesSettingsView: View {
     @State private var selectedCategory: NotesSettingsCategory = .deck
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: SettingsLayoutMetrics.sectionSpacing) {
             HStack(spacing: 8) {
                 ForEach(NotesSettingsCategory.allCases) { category in
                     SettingsTabItem(
@@ -279,7 +279,7 @@ struct NotesSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             settingsPage
-                .padding(14)
+                .padding(AppMetrics.sectionPadding)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .settingsCardSurface()
         }

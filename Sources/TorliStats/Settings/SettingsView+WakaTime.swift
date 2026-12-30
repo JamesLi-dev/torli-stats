@@ -9,7 +9,7 @@ extension SettingsView {
     }
 
     var wakaTimeSection: some View {
-        SettingsSection(title: StatsL10n.text("settings.wakatime.title")) {
+        SettingsSection(title: "settings.wakatime.title") {
             VStack(alignment: .leading, spacing: 10) {
                 SettingsInlineHint(
                     text: StatsL10n.text("settings.wakatime.help"),
@@ -45,38 +45,38 @@ extension SettingsView {
                     .buttonStyle(.borderedProminent)
                 }
 
-                HStack(spacing: 10) {
-                    Toggle(StatsL10n.text("settings.wakatime.enabled"), isOn: $settings.wakaTimeEnabled)
-                        .disabled(!hasWakaTimeOAuthToken)
-                    Spacer(minLength: 0)
+                Divider()
+                SettingsLabeledSwitch(title: StatsL10n.text("settings.wakatime.enabled"), isOn: $settings.wakaTimeEnabled)
+                    .frame(minHeight: SettingsLayoutMetrics.rowHeight)
+                    .disabled(!hasWakaTimeOAuthToken)
+
+                SettingsActionRow {
+                    SettingsInlineHint(
+                        text: wakaTimeMessage ?? (wakaTimeCredentialHint == .unknown && isWakaTimeUnverified ? StatsL10n.text("settings.wakatime.credential_unknown") : wakaTimeUsageStore.state.statusText)
+                    )
+                } actions: {
                     Button(StatsL10n.text("wakatime.refresh")) {
                         onWakaTimeRefresh()
                     }
-                    .buttonStyle(.bordered)
                     .disabled(!settings.wakaTimeEnabled || !hasWakaTimeOAuthToken)
                 }
 
-                HStack(spacing: 8) {
-                    SettingsStatusMessage(
-                        text: wakaTimeMessage ?? (wakaTimeCredentialHint == .unknown && isWakaTimeUnverified ? StatsL10n.text("settings.wakatime.credential_unknown") : wakaTimeUsageStore.state.statusText),
-                        icon: "info.circle",
-                        tint: DashboardPalette.diskProgress
-                    )
-                    if hasWakaTimeOAuthToken || hasLegacyWakaTimeKey {
-                        Button(StatsL10n.text("settings.wakatime.remove_token"), role: .destructive) {
-                            guard WakaTimeKeychain.deleteCredentials() else {
-                                wakaTimeMessage = StatsL10n.text("settings.wakatime.save_failed")
-                                return
-                            }
-                            wakaTimeOAuthToken = ""
-                            wakaTimeCredentialHint = .notConfigured
-                            hasLegacyWakaTimeKey = false
-                            wakaTimeMessage = StatsL10n.text("settings.wakatime.removed_token")
-                            settings.wakaTimeEnabled = false
+                if hasWakaTimeOAuthToken || hasLegacyWakaTimeKey {
+                    Divider()
+                    Button(StatsL10n.text("settings.wakatime.remove_token"), role: .destructive) {
+                        guard WakaTimeKeychain.deleteCredentials() else {
+                            wakaTimeMessage = StatsL10n.text("settings.wakatime.save_failed")
+                            return
                         }
-                        .buttonStyle(.bordered)
-                        .tint(.red)
+                        wakaTimeOAuthToken = ""
+                        wakaTimeCredentialHint = .notConfigured
+                        hasLegacyWakaTimeKey = false
+                        wakaTimeMessage = StatsL10n.text("settings.wakatime.removed_token")
+                        settings.wakaTimeEnabled = false
                     }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }

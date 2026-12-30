@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct SettingsFieldLabel: View {
     let title: String
@@ -57,66 +56,6 @@ struct SettingsSubsectionTitle: View {
     }
 }
 
-struct StatusBarMetricGroupDropDelegate: DropDelegate {
-    let target: StatusBarMetricGroup
-    @Binding var groups: [StatusBarMetricGroup]
-    @Binding var draggedGroup: StatusBarMetricGroup?
-
-    func dropEntered(info: DropInfo) {
-        guard let draggedGroup,
-              draggedGroup != target,
-              let sourceIndex = groups.firstIndex(of: draggedGroup),
-              let destinationIndex = groups.firstIndex(of: target) else {
-            return
-        }
-
-        withAnimation(.easeInOut(duration: 0.15)) {
-            groups.move(
-                fromOffsets: IndexSet(integer: sourceIndex),
-                toOffset: destinationIndex > sourceIndex ? destinationIndex + 1 : destinationIndex
-            )
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggedGroup = nil
-        return true
-    }
-}
-
-struct DashboardModuleDropDelegate: DropDelegate {
-    let target: DashboardModule
-    @Binding var modules: [DashboardModule]
-    @Binding var draggedModule: DashboardModule?
-
-    func dropEntered(info: DropInfo) {
-        guard let draggedModule,
-              draggedModule != target,
-              let sourceIndex = modules.firstIndex(of: draggedModule),
-              let destinationIndex = modules.firstIndex(of: target) else {
-            return
-        }
-        withAnimation(.easeInOut(duration: 0.15)) {
-            modules.move(
-                fromOffsets: IndexSet(integer: sourceIndex),
-                toOffset: destinationIndex > sourceIndex ? destinationIndex + 1 : destinationIndex
-            )
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggedModule = nil
-        return true
-    }
-}
 /// A behind-window material surface covers the full-size content view,
 /// including the transparent titlebar, for one continuous frosted treatment.
 struct SettingsWindowBackground: View {
@@ -176,22 +115,33 @@ struct SettingsSidebarItem: View {
     }
 }
 
-struct SettingsSection<Content: View>: View {
+struct SettingsSection<Content: View, HeaderAction: View>: View {
     let title: String
     let cardMinHeight: CGFloat
     let content: Content
+    let headerAction: HeaderAction
 
-    init(title: String, cardMinHeight: CGFloat = 0, @ViewBuilder content: () -> Content) {
+    init(
+        title: String,
+        cardMinHeight: CGFloat = 0,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder headerAction: () -> HeaderAction = { EmptyView() }
+    ) {
         self.title = title
         self.cardMinHeight = cardMinHeight
         self.content = content()
+        self.headerAction = headerAction()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(StatsL10n.text(title))
-                .font(AppTypography.sectionTitle)
-                .foregroundStyle(.primary)
+        VStack(alignment: .leading, spacing: AppMetrics.sectionSpacing) {
+            HStack {
+                Text(StatsL10n.text(title))
+                    .font(AppTypography.sectionTitle)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                headerAction
+            }
 
             VStack(alignment: .leading, spacing: 9) {
                 content

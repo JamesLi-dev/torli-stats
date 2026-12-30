@@ -16,8 +16,6 @@ struct SettingsView: View {
     @ObservedObject var wakaTimeUsageStore: WakaTimeUsageStore
     @ObservedObject var typingStats: TypingStatsService
     @ObservedObject var updateChecker: AppUpdateChecker
-    @State var draggedStatusBarGroup: StatusBarMetricGroup?
-    @State var draggedDashboardModule: DashboardModule?
     @State var codexAccountMessage: String?
     @State var pendingCodexAccountRemovalID: UUID?
     @State var pendingCodexAccountRemovalName = ""
@@ -33,7 +31,7 @@ struct SettingsView: View {
     @State var initialLanguage: AppLanguage
     @ObservedObject var features = FeatureRegistry.shared
     @ObservedObject private var navigation = SettingsNavigation.shared
-    @StateObject private var notesSettings = SettingsModel()
+    @StateObject var notesSettings = SettingsModel()
     let onCodexRefresh: () -> Void
     let onWakaTimeRefresh: () -> Void
     let onRequestTypingStatsPermission: () -> Void
@@ -113,7 +111,7 @@ struct SettingsView: View {
 
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
-                        VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: SettingsLayoutMetrics.sectionSpacing) {
                             settingsContent
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -169,9 +167,7 @@ struct SettingsView: View {
                     systemImage: category.systemImage,
                     isSelected: navigation.selectedCategory == category
                 ) {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        navigation.selectedCategory = category
-                    }
+                    selectCategory(category)
                 }
             }
 
@@ -183,25 +179,38 @@ struct SettingsView: View {
         .background(.clear)
     }
 
+    func selectCategory(_ category: SettingsCategory) {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            navigation.selectedCategory = category
+        }
+    }
+
     @ViewBuilder
     private var settingsContent: some View {
         switch navigation.selectedCategory {
         case .appearance:
-            settingsPage { appearanceSection }
+            settingsPage {
+                appearanceSection
+                displaySettingsSection
+            }
         case .statusBar:
             settingsPage {
                 statusBarSection
+                statusBarStyleSection
+                statusBarLogoSection
                 statusBarOrderSection
             }
         case .dashboard:
-            settingsPage { dashboardSection }
+            settingsPage {
+                dashboardDisplaySection
+                dashboardSection
+                dashboardOrderSection
+            }
         case .monitoring:
             settingsPage {
+                refreshIntervalSection
                 monitoringSection
                 sensorsSection
-                Text(StatsL10n.text("settings.refresh_interval_hint"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         case .speedTest:
             if let provider = features.speedTest {
@@ -237,7 +246,7 @@ struct SettingsView: View {
     private func settingsPage<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: AppMetrics.sectionSpacing + 8) { content() }
+        VStack(alignment: .leading, spacing: SettingsLayoutMetrics.sectionSpacing) { content() }
     }
 
 }

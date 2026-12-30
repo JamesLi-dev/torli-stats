@@ -4,6 +4,22 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-30
+
+### English
+
+- Compare light and dark themes in Settings → Appearance and select a preview to switch themes or follow macOS. The new Display Settings section shows your current Menu Bar, Dashboard and Notes styles and opens each page with a click.
+- Menu Bar and Dashboard now group display options separately from item order. Drag enabled items across columns to reorder them, or restore the default order from the section header.
+- Monitoring now shows refresh intervals for power and battery side by side. Process count and sorting share one row, and sensor readings take up less space.
+- The Developer and Speed Test pages use more compact layouts with clearer labels, aligned controls and more room for account details and test results.
+
+### 中文
+
+- 在「设置 → 外观」中预览亮色和暗色主题，点击卡片即可切换主题或跟随系统。新增「显示设置」，可查看状态栏、面板和便签的当前样式，点击任一行直达对应页面。
+- 状态栏和面板将显示选项与排序分开。已启用的项目支持跨列拖动，点击排序区标题旁的「恢复默认顺序」即可重置。
+- 监控页并排显示接电和电池供电时的刷新间隔。进程数量与排序依据合并为一行，传感器读数排列更紧凑。
+- 开发统计和网络测速页统一了标签、控件和操作按钮的间距与对齐方式，方便查看账号信息和测速结果。
+
 ## [2.0.6] - 2026-12-30
 
 ### English

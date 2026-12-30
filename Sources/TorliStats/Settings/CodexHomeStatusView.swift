@@ -13,6 +13,7 @@ struct CodexHomeStatusView: View {
             Image(systemName: validation.isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(validation.isReady ? .green : .orange)
             Text(validation.summary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let lastRefresh = codexUsageStore.lastSuccessfulRefresh(for: account.id) {
                 Text(StatsL10n.format("codex.home.last_refresh", lastRefresh.formatted(date: .omitted, time: .shortened)))
@@ -22,7 +23,7 @@ struct CodexHomeStatusView: View {
         }
         .font(.caption2)
         .foregroundStyle(.secondary)
-        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
         .help(StatsL10n.format("codex.home.path", validation.resolvedPath))
     }
 }

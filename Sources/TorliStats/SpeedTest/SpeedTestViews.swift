@@ -145,26 +145,31 @@ private struct SpeedTestControls: View {
                 if let issue = service.issue {
                     Text(label(issue.rawValue)).foregroundStyle(AppColors.warning)
                 }
-                Text(label(compact && service.result != nil ? "budget" : "disclosure"))
-                    .foregroundStyle(.secondary).font(captionFont)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    if compact, let record = service.result {
-                        Text(record.usage).monospacedDigit()
-                            .help(record.date.formatted())
-                            .foregroundStyle(.secondary)
-                    } else if !compact {
-                        Text(label("estimate")).font(.caption).foregroundStyle(.secondary)
+                if compact {
+                    Text(label(service.result == nil ? "disclosure" : "budget"))
+                        .foregroundStyle(.secondary).font(captionFont)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        if let record = service.result {
+                            Text(record.usage).monospacedDigit()
+                                .help(record.date.formatted())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        startButton
                     }
-                    Spacer(minLength: 4)
-                    Button {
-                        service.startQuick()
-                    } label: {
-                        Label(label(service.issue != nil ? "retry" : service.result == nil ? "start" : "again"),
-                              systemImage: "speedometer")
+                } else {
+                    HStack(spacing: SettingsLayoutMetrics.columnSpacing) {
+                        VStack(alignment: .leading, spacing: SettingsLayoutMetrics.rowSpacing) {
+                            Text(label("disclosure"))
+                            Text(label("estimate"))
+                        }
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        startButton
                     }
-                    .buttonStyle(.borderedProminent)
-                    .fixedSize()
                 }
             }
             if let warning = service.historyWarning {
@@ -174,6 +179,17 @@ private struct SpeedTestControls: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .controlSize(compact ? .small : .regular)
     }
+
+    private var startButton: some View {
+        Button {
+            service.startQuick()
+        } label: {
+            Label(label(service.issue != nil ? "retry" : service.result == nil ? "start" : "again"),
+                  systemImage: "speedometer")
+        }
+        .buttonStyle(.borderedProminent)
+        .fixedSize()
+    }
 }
 
 struct SpeedTestSettings: View {
@@ -181,7 +197,7 @@ struct SpeedTestSettings: View {
     @State private var confirmingClear = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppMetrics.sectionSpacing + 8) {
+        VStack(alignment: .leading, spacing: SettingsLayoutMetrics.sectionSpacing) {
             SettingsSection(title: "speed.quick") {
                 SpeedTestControls(service: service, compact: false)
                 if let last = service.result ?? service.records.first {
@@ -199,7 +215,7 @@ struct SpeedTestSettings: View {
                             Text(last.usage).font(.caption).monospacedDigit()
                         }.foregroundStyle(.secondary)
                     }
-                    HStack(spacing: 16) {
+                    HStack(spacing: SettingsLayoutMetrics.groupSpacing) {
                         metric("download", last.down, "arrow.down")
                         metric("peak", last.peak, "chart.line.uptrend.xyaxis")
                         metric("upload", last.up, "arrow.up")
@@ -224,44 +240,12 @@ struct SpeedTestSettings: View {
                     Text(label("empty")).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, 22)
                 } else {
-                    LazyVStack(spacing: 8) {
+                    Divider()
+                    LazyVStack(spacing: SettingsLayoutMetrics.rowSpacing) {
+                        historyHeader
                         ForEach(service.records) { record in
                             Divider()
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(record.date, format: .dateTime.year().month().day().hour().minute())
-                                    Text(StatsL10n.text("network." + record.connection) + " · " + record.source)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    metric("download", record.down, "arrow.down")
-                                    if record.downloadPeak != nil {
-                                        Text(label("peak") + " " + record.peak)
-                                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                                    }
-                                }
-                                metric("upload", record.up, "arrow.up")
-                                VStack(alignment: .leading, spacing: 3) {
-                                    metric("latency", record.ping, "timer")
-                                    if record.jitter != nil {
-                                        Text(label("jitter") + " " + record.variation)
-                                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                                    }
-                                }
-                                DashboardChip(text: record.grade, tint: record.tint, fontSize: 10)
-                                    .frame(width: 96)
-                                    .help(record.score == nil ? record.grade : label("weights"))
-                                Button(role: .destructive) { service.delete(record.id) } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(label("delete") + " " + record.date.formatted())
-                                .help(label("delete"))
-                            }
-                            .font(.callout)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            historyRow(record)
                         }
                     }
                 }
@@ -269,12 +253,87 @@ struct SpeedTestSettings: View {
         }
     }
 
+    // Keep lazy rows aligned even when a record has no peak, rating or jitter.
+    private enum HistoryLayout {
+        static let dateWidth: CGFloat = 168
+        static let ratingWidth: CGFloat = 128
+        static let actionWidth: CGFloat = 22
+        static let spacing: CGFloat = 10
+    }
+
+    private var historyHeader: some View {
+        HStack(spacing: HistoryLayout.spacing) {
+            Text(label("time_source"))
+                .frame(width: HistoryLayout.dateWidth, alignment: .leading)
+            ForEach(["download", "upload", "latency"], id: \.self) { key in
+                Text(label(key) + (key == "latency" ? " (ms)" : " (Mbps)"))
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+            }
+            Text(label("rating"))
+                .frame(width: HistoryLayout.ratingWidth, alignment: .center)
+            Color.clear.frame(width: HistoryLayout.actionWidth, height: 1)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+    }
+
+    private func historyRow(_ record: SpeedTestRecord) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: HistoryLayout.spacing) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(record.date, format: .dateTime.year().month().day().hour().minute())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text(StatsL10n.text("network." + record.connection) + " · " + record.source)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(width: HistoryLayout.dateWidth, alignment: .leading)
+
+            historyValue("download", record.download, detail: record.downloadPeak, detailKey: "peak_short")
+            historyValue("upload", record.upload)
+            historyValue("latency", record.latency, detail: record.jitter, detailKey: "jitter")
+            DashboardChip(text: record.grade, tint: record.tint, fontSize: 10)
+                .frame(width: HistoryLayout.ratingWidth)
+                .help(record.score == nil ? record.grade : label("weights"))
+            Button(role: .destructive) { service.delete(record.id) } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .frame(width: HistoryLayout.actionWidth)
+            .accessibilityLabel(label("delete") + " " + record.date.formatted())
+            .help(label("delete"))
+        }
+        .font(.callout)
+    }
+
+    private func historyValue(_ key: String, _ value: Double?, detail: Double? = nil, detailKey: String? = nil) -> some View {
+        let format = key == "latency" ? "%.1f" : "%.2f"
+        let unit = key == "latency" ? "ms" : "Mbps"
+        let number = value.map { String(format: format, $0) } ?? "—"
+        return VStack(alignment: .trailing, spacing: 3) {
+            Text(number)
+                .fontWeight(.medium)
+                .accessibilityLabel(label(key) + " " + number + " " + unit)
+            if let detail, let detailKey {
+                Text(label(detailKey) + " " + String(format: format, detail))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .combine)
+    }
+
     private func metric(_ key: String, _ value: String, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Label(label(key), systemImage: symbol).font(.caption).foregroundStyle(.secondary)
-            Text(value).monospacedDigit().fontWeight(.medium)
+            Text(value).monospacedDigit().fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .frame(minWidth: 82, maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }

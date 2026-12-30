@@ -7,6 +7,9 @@
 "settings.language.restart" = "重启";
 "settings.appearance.title" = "外观";
 "settings.appearance.theme" = "主题";
+"settings.appearance.display" = "显示设置";
+"settings.appearance.font" = "%@字号";
+"settings.appearance.density" = "%@密度";
 "settings.category.appearance" = "外观";
 "settings.category.status_bar" = "状态栏";
 "settings.category.dashboard" = "面板";
@@ -81,6 +84,7 @@
 "network.retry" = "查询失败 · 重试";
 "network.copy" = "复制 IP 地址";
 "network.auto_lookup" = "打开网络详情时自动通过 IPQuery 查询公网 IP";
+"network.auto_lookup_help" = "IPQuery 会看到你的公网 IP，并返回大致位置和运营商。结果仅在内存中缓存 10 分钟。隐私模式下不查询。";
 "network.lookup_help" = "IPQuery 会看到你的公网 IP，并返回大致位置和运营商。结果仅在内存中缓存 10 分钟。隐私模式下不查询。";
 "dashboard.fan" = "风扇";
 "dashboard.sensor_unavailable" = "传感器暂不可用";
@@ -155,10 +159,20 @@
 "wakatime.cached_input" = "缓存";
 "wakatime.output" = "输出";
 
+"monitoring.frequency" = "刷新频率";
+"monitoring.system_interval" = "系统监控间隔";
+"monitoring.network_plugged_in" = "接电时网速刷新间隔";
+"monitoring.network_on_battery" = "电池供电时网速刷新间隔";
+"monitoring.power_and_activity" = "监控与节能";
+"monitoring.energy" = "节能";
+"monitoring.schedule" = "定时";
+"monitoring.until" = "至";
+"monitoring.process_settings" = "进程设置";
 "monitoring.network_interval" = "网速刷新间隔";
 "monitoring.network_ac" = "接电";
 "monitoring.network_battery" = "电池";
 "monitoring.network_follow" = "跟随系统监控";
+"monitoring.network_follow_short" = "跟随";
 "monitoring.plugged_in_interval" = "接电间隔";
 "monitoring.battery_interval" = "电池间隔";
 "monitoring.seconds" = "%lld 秒";
@@ -434,6 +448,7 @@
 "codex.settings.display_name" = "显示名称";
 "codex.settings.choose" = "选择";
 "codex.settings.test_connection" = "测试连接";
+"codex.settings.interval" = "刷新间隔";
 "codex.settings.auto_refresh" = "自动刷新";
 "codex.settings.enable_auto_refresh" = "启用 Codex 自动刷新";
 "codex.settings.refresh_interval" = "每 %lld 分钟";
@@ -470,6 +485,7 @@
 "codex.home.no_refresh" = "尚未成功刷新";
 "codex.home.path" = "Codex Home：%@";
 
+"sensor.settings.readings" = "读取状态";
 "sensor.settings.title" = "传感器";
 "sensor.settings.helper_running" = "辅助进程运行中";
 "sensor.settings.helper_reinstall_required" = "辅助进程需要重新安装";
@@ -584,6 +600,9 @@
 "monitoring.pause_resume.display_sleep" = "显示器休眠，唤醒后恢复监控";
 "monitoring.pause_resume.screen_locked" = "屏幕锁定，解锁后恢复监控";
 
+"settings.dashboard.display" = "面板显示";
+"settings.dashboard.details" = "模块选项";
+"settings.dashboard.order" = "模块显示顺序";
 "settings.dashboard_modules" = "面板模块";
 "settings.refresh_interval_hint" = "更新间隔越短，数据越及时，但耗电和资源占用也会略有增加。";
 "settings.system.launch_at_login" = "开机启动";
@@ -603,7 +622,9 @@
 "settings.status_bar.usage_colors" = "使用阶梯颜色";
 "settings.status_bar.codex_progress" = "Codex 进度";
 "settings.status_bar.typing" = "输入统计";
-"settings.status_bar.codex_display" = "Codex 展示";
+"settings.status_bar.appearance" = "显示样式";
+"settings.status_bar.codex_metric" = "统计指标";
+"settings.status_bar.codex_display" = "展示方式";
 "settings.status_bar.codex_account_count" = "账号数";
 "settings.status_bar.system_metrics_style" = "系统指标样式";
 "settings.status_bar.display_style" = "显示方式";
@@ -817,6 +838,9 @@
 "speed.writeFailed" = "无法删除记录，请检查文件权限。";
 "speed.damaged" = "已跳过损坏或不兼容的记录。";
 "speed.latest" = "最近一次测速";
+"speed.time_source" = "时间 / 节点";
+"speed.peak_short" = "峰值";
+"speed.rating" = "评分";
 "speed.history" = "测速记录";
 "speed.local" = "仅保存在本机，默认保留最近 100 条快测记录。";
 "speed.delete" = "删除这条记录";

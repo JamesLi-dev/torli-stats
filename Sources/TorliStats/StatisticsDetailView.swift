@@ -28,7 +28,7 @@ struct StatisticsSettingsPage: View {
     @Binding var selectedTab: StatisticsDetailTab
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: SettingsLayoutMetrics.sectionSpacing) {
             HStack(spacing: 8) {
                 ForEach(StatisticsDetailTab.allCases) { tab in
                     SettingsTabItem(

@@ -1,10 +1,8 @@
-import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 extension SettingsView {
     var sensorsSection: some View {
-        SettingsSection(title: StatsL10n.text("sensor.settings.title")) {
+        SettingsSection(title: "sensor.settings.title") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: settings.sensorHelperEnabled ? "checkmark.shield.fill" : "exclamationmark.shield")
@@ -46,14 +44,10 @@ extension SettingsView {
                     tint: settings.sensorHelperEnabled ? .secondary : .orange
                 )
 
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(minimum: 150), spacing: 10),
-                        GridItem(.flexible(minimum: 150), spacing: 10)
-                    ],
-                    alignment: .leading,
-                    spacing: 6
-                ) {
+                Divider()
+                SettingsFieldGroup(rowHeight: SettingsLayoutMetrics.readingRowHeight) {
+                    SettingsSubsectionTitle(StatsL10n.text("sensor.settings.readings"))
+                } content: {
                     SensorCapabilityRow(
                         title: StatsL10n.text("sensor.fan"),
                         isAvailable: settings.sensorFanAvailable,
@@ -71,40 +65,37 @@ extension SettingsView {
                     )
                 }
 
-                if let lastReadAt = settings.sensorLastReadAt {
-                    SettingsInlineHint(
-                        text: StatsL10n.format("sensor.settings.last_read", lastReadAt.formatted(date: .omitted, time: .shortened)),
-                        icon: "clock"
-                    )
-                }
-
-                HStack(spacing: 8) {
+                Divider()
+                SettingsActionRow {
+                    if let lastReadAt = settings.sensorLastReadAt {
+                        SettingsInlineHint(
+                            text: StatsL10n.format("sensor.settings.last_read", lastReadAt.formatted(date: .omitted, time: .shortened)),
+                            icon: "clock"
+                        )
+                    }
+                } actions: {
+                    Button(StatsL10n.text("sensor.settings.copy_diagnostics")) {
+                        settings.copySensorDiagnostics()
+                    }
+                    Button(StatsL10n.text("sensor.settings.recheck")) {
+                        settings.refreshSensorStatus()
+                    }
                     Button(settings.sensorHelperRepairReason != nil || settings.sensorHelperReachable ? StatsL10n.text("sensor.settings.reinstall") : StatsL10n.text("sensor.settings.authorize")) {
                         settings.installSensorHelper()
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(settings.sensorHelperChecking)
+                }
+                .disabled(settings.sensorHelperChecking)
 
-                    Button(StatsL10n.text("sensor.settings.recheck")) {
-                        settings.refreshSensorStatus()
+                if settings.sensorHelperReachable {
+                    Divider()
+                    Button(StatsL10n.text("sensor.settings.uninstall"), role: .destructive) {
+                        settings.uninstallSensorHelper()
                     }
                     .buttonStyle(.bordered)
+                    .tint(.red)
                     .disabled(settings.sensorHelperChecking)
-
-                    Button(StatsL10n.text("sensor.settings.copy_diagnostics")) {
-                        settings.copySensorDiagnostics()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(settings.sensorHelperChecking)
-
-                    if settings.sensorHelperReachable {
-                        Button(StatsL10n.text("sensor.settings.uninstall"), role: .destructive) {
-                            settings.uninstallSensorHelper()
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.red)
-                        .disabled(settings.sensorHelperChecking)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }

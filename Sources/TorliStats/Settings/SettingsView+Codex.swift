@@ -4,171 +4,136 @@ import UniformTypeIdentifiers
 
 extension SettingsView {
     var codexSection: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: SettingsLayoutMetrics.sectionSpacing) {
             codexDefaultDirectorySection
             codexManagedAccountsSection
         }
     }
 
     private var codexDefaultDirectorySection: some View {
-        SettingsSection(title: StatsL10n.text("codex.settings.default_directory")) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    codexFieldLabel(StatsL10n.text("codex.settings.default_account"))
+        SettingsSection(title: "codex.settings.default_directory") {
+            SettingsFieldGroup {
+                SettingsSubsectionTitle(StatsL10n.text("codex.settings.default_account"))
+            } content: {
+                SettingsRow(StatsL10n.text("codex.settings.display_name")) {
                     TextField(StatsL10n.text("codex.settings.display_name"), text: $settings.codexDefaultAccountName)
                         .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 320)
-                    Spacer(minLength: 0)
                 }
-
-                HStack(spacing: 10) {
-                    codexFieldLabel("Codex Home")
-                    Text(displayCodexHomePath(defaultCodexAccount.homePath))
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .help(CodexUsageClient.validate(homePath: defaultCodexAccount.homePath).resolvedPath)
-                    Button(StatsL10n.text("codex.settings.choose")) {
-                        chooseCodexHome()
+                SettingsFieldLine {
+                    Text("Codex Home")
+                } value: {
+                    HStack {
+                        codexPath(defaultCodexAccount.homePath)
+                            .help(CodexUsageClient.validate(homePath: defaultCodexAccount.homePath).resolvedPath)
+                        Button(StatsL10n.text("codex.settings.choose")) {
+                            chooseCodexHome()
+                        }
+                        .fixedSize()
                     }
-                    .buttonStyle(.bordered)
-                    Button(StatsL10n.text("codex.settings.test_connection")) {
-                        testCodexConnection(for: defaultCodexAccount)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(testingCodexAccountIDs.contains(defaultCodexAccount.id))
                 }
+            }
 
-                HStack(spacing: 10) {
-                    Color.clear.frame(width: 90)
-                    CodexHomeStatusView(
-                        account: defaultCodexAccount,
-                        codexUsageStore: codexUsageStore
-                    )
-                }
+            HStack(spacing: SettingsLayoutMetrics.groupSpacing) {
+                CodexHomeStatusView(account: defaultCodexAccount, codexUsageStore: codexUsageStore)
+                testConnectionButton(defaultCodexAccount)
+            }
 
-                Divider()
+            Divider()
 
-                HStack(spacing: 10) {
-                    codexFieldLabel(StatsL10n.text("codex.settings.auto_refresh"))
-                    Toggle(StatsL10n.text("codex.settings.enable_auto_refresh"), isOn: $settings.codexAutoRefresh)
-                        .toggleStyle(.checkbox)
+            SettingsFieldGroup {
+                SettingsSubsectionTitle(StatsL10n.text("codex.settings.auto_refresh"))
+            } content: {
+                SettingsToggleRow(StatsL10n.text("codex.settings.enable_auto_refresh"), isOn: $settings.codexAutoRefresh)
+                SettingsRow(StatsL10n.text("codex.settings.interval")) {
                     Picker("", selection: $settings.codexRefreshInterval) {
                         ForEach(AppSettings.supportedCodexRefreshIntervals, id: \.self) { interval in
                             Text(StatsL10n.format("codex.settings.refresh_interval", interval)).tag(interval)
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .disabled(!settings.codexAutoRefresh)
-                    Spacer(minLength: 0)
+                    .settingsMenuPicker(fitting: AppSettings.supportedCodexRefreshIntervals.map {
+                        StatsL10n.format("codex.settings.refresh_interval", $0)
+                    })
                 }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Toggle(
-                        StatsL10n.text("codex.settings.token_activity"),
-                        isOn: $settings.codexTokenActivityEnabled
-                    )
-                    .toggleStyle(.checkbox)
-                    Text(StatsL10n.text("codex.settings.token_activity_help"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.leading, 100)
+                .disabled(!settings.codexAutoRefresh)
             }
+
+            Divider()
+            SettingsToggleRow(StatsL10n.text("codex.settings.token_activity"), isOn: $settings.codexTokenActivityEnabled)
+            SettingsInlineHint(text: StatsL10n.text("codex.settings.token_activity_help"))
         }
     }
 
     private var codexManagedAccountsSection: some View {
-        SettingsSection(title: StatsL10n.text("codex.settings.managed_accounts")) {
-            VStack(alignment: .leading, spacing: 12) {
-                if settings.codexManagedAccounts.isEmpty {
-                    SettingsStatusMessage(
-                        text: StatsL10n.text("codex.settings.no_managed_accounts"),
-                        icon: "person.crop.circle.badge.plus"
-                    )
-                }
-
-                ForEach($settings.codexManagedAccounts) { $account in
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack(spacing: 10) {
-                            TextField(StatsL10n.text("codex.settings.display_name"), text: $account.displayName)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 320)
-                            Spacer(minLength: 0)
-                            Toggle(StatsL10n.text("codex.settings.dashboard"), isOn: $account.isDashboardVisible)
-                                .toggleStyle(.checkbox)
-                            Toggle(StatsL10n.text("codex.settings.status_bar"), isOn: $account.isStatusBarIncluded)
-                                .toggleStyle(.checkbox)
-                            Button(StatsL10n.text("codex.settings.remove"), role: .destructive) {
-                                pendingCodexAccountRemovalID = account.id
-                                pendingCodexAccountRemovalName = account.resolvedDisplayName
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(.red)
-                        }
-
-                        HStack(spacing: 8) {
-                            Text(displayCodexHomePath(account.homePath))
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .help(account.homePath)
-                            HStack(spacing: 6) {
-                                Button(StatsL10n.text("codex.settings.test_connection")) {
-                                    testCodexConnection(for: account)
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(testingCodexAccountIDs.contains(account.id))
-                                Button(StatsL10n.text("codex.settings.login_or_relogin")) {
-                                    let didStart = settings.startCodexLogin(for: account)
-                                    codexAccountMessage = didStart
-                                        ? StatsL10n.format("codex.settings.login_started", account.displayName)
-                                        : StatsL10n.text("codex.settings.login_failed")
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                            .fixedSize()
-                        }
-
-                        CodexHomeStatusView(
-                            account: account,
-                            codexUsageStore: codexUsageStore
-                        )
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Button(StatsL10n.text("codex.settings.add_account")) {
-                        newCodexAccountName = ""
-                        isAddingCodexAccount = true
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button(StatsL10n.text("codex.settings.refresh_all")) {
-                        onCodexRefresh()
-                    }
-                    .buttonStyle(.bordered)
-                    Spacer(minLength: 0)
-                }
-
+        SettingsSection(title: "codex.settings.managed_accounts") {
+            if settings.codexManagedAccounts.isEmpty {
                 SettingsStatusMessage(
-                    text: codexAccountMessage ?? StatsL10n.text("codex.settings.managed_accounts_help"),
-                    icon: "info.circle"
+                    text: StatsL10n.text("codex.settings.no_managed_accounts"),
+                    icon: "person.crop.circle.badge.plus"
                 )
             }
+
+            ForEach($settings.codexManagedAccounts) { $account in
+                VStack(alignment: .leading, spacing: SettingsLayoutMetrics.rowSpacing) {
+                    HStack(spacing: SettingsLayoutMetrics.groupSpacing) {
+                        TextField(StatsL10n.text("codex.settings.display_name"), text: $account.displayName)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 320)
+                        Spacer(minLength: 0)
+                        Toggle(StatsL10n.text("codex.settings.dashboard"), isOn: $account.isDashboardVisible)
+                        Toggle(StatsL10n.text("codex.settings.status_bar"), isOn: $account.isStatusBarIncluded)
+                    }
+                    .toggleStyle(.checkbox)
+                    codexPath(account.homePath)
+                        .help(account.homePath)
+                    CodexHomeStatusView(account: account, codexUsageStore: codexUsageStore)
+
+                    SettingsActionRow {
+                        Button(StatsL10n.text("codex.settings.remove"), role: .destructive) {
+                            pendingCodexAccountRemovalID = account.id
+                            pendingCodexAccountRemovalName = account.resolvedDisplayName
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
+                    } actions: {
+                        testConnectionButton(account)
+                        Button(StatsL10n.text("codex.settings.login_or_relogin")) {
+                            let didStart = settings.startCodexLogin(for: account)
+                            codexAccountMessage = didStart
+                                ? StatsL10n.format("codex.settings.login_started", account.displayName)
+                                : StatsL10n.text("codex.settings.login_failed")
+                        }
+                    }
+                }
+                Divider()
+            }
+            SettingsInlineHint(text: codexAccountMessage ?? StatsL10n.text("codex.settings.managed_accounts_help"))
+        } headerAction: {
+            Button(StatsL10n.text("codex.settings.refresh_all")) {
+                onCodexRefresh()
+            }
+            Button(StatsL10n.text("codex.settings.add_account")) {
+                newCodexAccountName = ""
+                isAddingCodexAccount = true
+            }
+            .buttonStyle(.borderedProminent)
         }
     }
 
-    private func codexFieldLabel(_ title: String) -> some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .frame(width: 90, alignment: .leading)
+    private func codexPath(_ path: String) -> some View {
+        Text(displayCodexHomePath(path))
+            .font(.caption2.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func testConnectionButton(_ account: CodexAccountConfiguration) -> some View {
+        Button(StatsL10n.text("codex.settings.test_connection")) {
+            testCodexConnection(for: account)
+        }
+        .fixedSize()
+        .disabled(testingCodexAccountIDs.contains(account.id))
     }
 
     var addCodexAccountSheet: some View {

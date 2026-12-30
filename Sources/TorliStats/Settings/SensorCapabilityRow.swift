@@ -6,19 +6,20 @@ struct SensorCapabilityRow: View {
     let reason: String
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: isAvailable ? "checkmark.circle.fill" : "minus.circle")
-                .foregroundStyle(isAvailable ? .green : .secondary)
+        SettingsFieldLine(rowHeight: SettingsLayoutMetrics.readingRowHeight) {
             Text(title)
-                .font(.caption.weight(.medium))
-                .frame(width: 72, alignment: .leading)
-            Text(reason)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+        } value: {
+            Label {
+                Text(reason)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: isAvailable ? "checkmark.circle.fill" : "minus.circle")
+                    .foregroundStyle(isAvailable ? .green : .secondary)
+            }
         }
-        .padding(.vertical, 3)
         .help(reason)
     }
 }
