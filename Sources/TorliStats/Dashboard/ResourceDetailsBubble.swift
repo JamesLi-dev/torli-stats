@@ -28,24 +28,26 @@ private struct ResourceDetailRow: View {
     var index: Int?
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: MetricBubbleStyle.spacing) {
             Text(index.map { StatsL10n.format(key, $0) } ?? StatsL10n.text(key))
+                .font(MetricBubbleStyle.labelFont)
                 .foregroundStyle(.primary.opacity(0.68))
-                .frame(width: Self.bubbleWidth - 96, alignment: .leading)
+                .frame(width: Self.labelWidth, alignment: .leading)
             Text(value ?? "—")
                 .monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.system(size: 12, weight: .semibold, design: .rounded))
         .lineLimit(1)
         .minimumScaleFactor(0.78)
-        .frame(height: 26)
+        .frame(height: MetricBubbleStyle.rowHeight)
         .help(hint.map(StatsL10n.text) ?? value ?? StatsL10n.text("details.unavailable"))
     }
 
-    static var bubbleWidth: CGFloat {
-        Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true ? 156 : 196
+    private static var labelWidth: CGFloat {
+        Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true ? 52 : 96
     }
+
+    static var bubbleWidth: CGFloat { labelWidth + 96 }
 }
 
 struct MemoryDetailsBubble: View {

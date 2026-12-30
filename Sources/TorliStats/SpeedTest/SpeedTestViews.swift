@@ -61,17 +61,17 @@ struct SpeedTestBubble: View {
 
     var body: some View {
         MetricBubble(anchor: anchor, panelSize: panelSize, rowCount: service.result == nil ? 4 : 8, width: 278, contentHeight: height) {
-            VStack(spacing: 8) {
+            VStack(spacing: MetricBubbleStyle.spacing) {
                 if let record = service.result {
                     HStack {
-                        Text(label("quality")).foregroundStyle(.secondary)
+                        Text(label("quality")).font(MetricBubbleStyle.labelFont).foregroundStyle(.secondary)
                         Spacer()
-                        DashboardChip(text: record.grade, tint: record.tint, fontSize: 11)
+                        DashboardChip(text: record.grade, tint: record.tint, fontSize: 11, weight: .semibold)
                             .help(label("weights"))
                     }
                     Text(record.headline)
                         .font(.system(size: 19, weight: .bold, design: .rounded))
-                    VStack(spacing: 6) {
+                    VStack(spacing: 0) {
                         row("download", record.down)
                         row("peak", record.peak)
                         row("upload", record.up)
@@ -79,10 +79,11 @@ struct SpeedTestBubble: View {
                         row("jitter", record.variation)
                         row("node", record.source)
                     }.monospacedDigit()
-                    if let note = record.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                    if let note = record.note { Text(note).font(MetricBubbleStyle.labelFont).foregroundStyle(.secondary) }
                 } else {
                     HStack {
                         Label(label("quick"), systemImage: "speedometer")
+                            .font(MetricBubbleStyle.labelFont)
                         Spacer()
                         Text(service.node?.title ?? label("auto")).foregroundStyle(.secondary)
                             .lineLimit(1).minimumScaleFactor(0.8)
@@ -95,12 +96,13 @@ struct SpeedTestBubble: View {
                         Text(FeatureRegistry.shared.speedTest?.dashboardLinkTitle ?? label("history"))
                         Spacer()
                         Image(systemName: "chevron.right")
-                    }.contentShape(Rectangle())
+                    }
+                    .frame(minHeight: MetricBubbleStyle.rowHeight)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
             }
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height = $0 }
         }
@@ -108,21 +110,25 @@ struct SpeedTestBubble: View {
 
     private func row(_ key: String, _ value: String) -> some View {
         HStack {
-            Text(label(key)).foregroundStyle(.secondary)
+            Text(label(key)).font(MetricBubbleStyle.labelFont).foregroundStyle(.secondary)
             Spacer()
             Text(value)
-        }.accessibilityElement(children: .combine)
+        }
+        .frame(minHeight: MetricBubbleStyle.rowHeight)
+        .accessibilityElement(children: .combine)
     }
 }
 
 private struct SpeedTestControls: View {
     @ObservedObject var service: SpeedTestService
     let compact: Bool
+    private var captionFont: Font { compact ? MetricBubbleStyle.labelFont : .caption }
+    private var spacing: CGFloat { compact ? MetricBubbleStyle.spacing : 8 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: spacing) {
             if let phase = service.phase {
-                HStack(spacing: 8) {
+                HStack(spacing: spacing) {
                     ProgressView().controlSize(.small)
                     Text(label(service.stopping ? "stopping" : phase.rawValue))
                     Text(String(format: "%.1f s", Double(service.elapsedMS) / 1000)).monospacedDigit()
@@ -131,7 +137,7 @@ private struct SpeedTestControls: View {
                         .disabled(service.stopping)
                 }
                 if !compact, let node = service.node { Text(node.title).foregroundStyle(.secondary) }
-                Text(label("traffic")).font(.caption).foregroundStyle(.secondary)
+                Text(label("traffic")).font(captionFont).foregroundStyle(.secondary)
             } else if service.privacy {
                 Label(label("privacy"), systemImage: "eye.slash")
                     .foregroundStyle(.secondary)
@@ -140,7 +146,7 @@ private struct SpeedTestControls: View {
                     Text(label(issue.rawValue)).foregroundStyle(AppColors.warning)
                 }
                 Text(label(compact && service.result != nil ? "budget" : "disclosure"))
-                    .foregroundStyle(.secondary).font(.caption)
+                    .foregroundStyle(.secondary).font(captionFont)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     if compact, let record = service.result {
@@ -162,7 +168,7 @@ private struct SpeedTestControls: View {
                 }
             }
             if let warning = service.historyWarning {
-                Text(StatsL10n.text(warning)).font(.caption).foregroundStyle(AppColors.warning)
+                Text(StatsL10n.text(warning)).font(captionFont).foregroundStyle(AppColors.warning)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

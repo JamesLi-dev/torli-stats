@@ -326,4 +326,11 @@ final class SpeedTestTests: XCTestCase {
             }
         }
     }
+
+    func testSpeedBubbleUsesMeasuredHeightWithCompactInsets() {
+        let layout = MetricBubblePlacement(anchor: CGRect(x: 290, y: 12, width: 22, height: 20),
+                                           panel: CGSize(width: 360, height: 480), rows: 8,
+                                           width: 278, contentHeight: 273)
+        XCTAssertEqual(layout.frame.height, 273 + 18 + MetricBubblePlacement.arrow)
+    }
 }

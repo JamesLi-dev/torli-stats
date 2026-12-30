@@ -161,12 +161,13 @@ final class ResourceDetailsTests: XCTestCase {
 
     func testResourceBubblesStayInsidePanelAndPointAtBadge() {
         let panel = CGSize(width: 360, height: 300)
-        for width: CGFloat in [156, 196, 210, 250] {
+        for width: CGFloat in [148, 178, 192, 202, 246] {
             for rows in [4, 5, 6, 7] {
                 for x: CGFloat in [10, 125, 300] {
                     let badge = CGRect(x: x, y: 255, width: 50, height: 20)
                     let placement = MetricBubblePlacement(anchor: badge, panel: panel, rows: rows, width: width)
                     XCTAssertTrue(placement.above)
+                    XCTAssertEqual(placement.frame.height, CGFloat(rows) * 22 + 18 + MetricBubblePlacement.arrow)
                     XCTAssertTrue(CGRect(origin: .zero, size: panel).contains(placement.frame))
                     XCTAssertEqual(placement.frame.minX + placement.arrowX, badge.midX)
                 }

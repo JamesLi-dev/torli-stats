@@ -4,6 +4,14 @@ enum MetricDetail: String {
     case network, speedTest, memory, disk, cpu, gpu, fan, power, cycles
 }
 
+enum MetricBubbleStyle {
+    static let labelFont = AppTypography.metadata
+    static let valueFont = Font.system(size: 11, weight: .semibold, design: .rounded)
+    static let rowHeight: CGFloat = 22
+    static let verticalPadding: CGFloat = 9
+    static let spacing: CGFloat = 6
+}
+
 struct MetricBadgeAnchors: PreferenceKey {
     static var defaultValue: [MetricDetail: Anchor<CGRect>] { [:] }
     static func reduce(value: inout [MetricDetail: Anchor<CGRect>], nextValue: () -> [MetricDetail: Anchor<CGRect>]) {
@@ -21,7 +29,8 @@ struct MetricBubblePlacement {
         let margin: CGFloat = 6
         let gap: CGFloat = 5
         let width = min(preferredWidth, panel.width - 2 * margin)
-        let height = (contentHeight ?? CGFloat(rows) * 26) + 22 + Self.arrow
+        let height = (contentHeight ?? CGFloat(rows) * MetricBubbleStyle.rowHeight)
+            + 2 * MetricBubbleStyle.verticalPadding + Self.arrow
         let below = panel.height - margin - anchor.maxY - gap
         let top = anchor.minY - gap - margin
         above = below < height && top > below
@@ -39,7 +48,7 @@ private struct MetricBubbleShape: Shape {
 
     func path(in rect: CGRect) -> Path {
         let top = MetricBubblePlacement.arrow
-        let radius: CGFloat = 15
+        let radius: CGFloat = 12
         let w = rect.width, h = rect.height
         var path = Path()
         path.move(to: CGPoint(x: radius, y: top))
@@ -69,10 +78,11 @@ struct MetricBubble<Content: View>: View {
         let shape = MetricBubbleShape(arrowX: placement.arrowX, above: placement.above)
         ScrollView(.vertical) {
             content()
+                .font(MetricBubbleStyle.valueFont)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
+        .padding(.horizontal, 10)
+        .padding(.vertical, MetricBubbleStyle.verticalPadding)
         .padding(placement.above ? .bottom : .top, MetricBubblePlacement.arrow)
         .frame(width: placement.frame.width, height: placement.frame.height)
         .background {

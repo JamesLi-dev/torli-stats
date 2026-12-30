@@ -82,19 +82,20 @@ struct NetworkDetailsBubble: View {
             }
             row(StatsL10n.text("network.link")) { value(local.link, mono: true) }
         }
-        .font(.system(size: 12, weight: .semibold, design: .rounded))
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: MetricBubbleStyle.spacing) {
             Text(title)
+                .font(MetricBubbleStyle.labelFont)
                 .foregroundStyle(.primary.opacity(0.68))
-                .frame(width: 51, alignment: .leading)
+                .frame(width: 45, alignment: .leading)
             content()
         }
         .lineLimit(1)
         .minimumScaleFactor(0.83)
-        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: MetricBubbleStyle.rowHeight)
     }
 
     private func value(_ text: String?, mono: Bool = false) -> some View {
@@ -115,7 +116,7 @@ struct NetworkDetailsBubble: View {
                 Image(systemName: copied == text ? "checkmark" : "square.on.square")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 22)
+                    .frame(width: 18, height: MetricBubbleStyle.rowHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

@@ -4,6 +4,16 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-30
+
+### English
+
+- Dashboard details and Quick Speed Test popovers now use smaller text and tighter spacing to keep more of the dashboard visible. Values stand out in a slightly larger, heavier font than their labels. Text on the dashboard cards stays the same size.
+
+### 中文
+
+- 监控面板的详情气泡和快速测速气泡采用更小的字号，数值比标签稍大、稍粗，方便扫读。行距和内边距也随之缩小，减少对面板的遮挡。卡片上的字号保持不变。
+
 ## [2.0.0] - 2026-12-29
 
 ### English
