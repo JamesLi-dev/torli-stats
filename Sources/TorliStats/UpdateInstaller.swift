@@ -63,8 +63,10 @@ private var updateProduct: String { PrivateUpdateChannel.current?.product ?? "To
 private var archiveRoot: String { updateProduct + ".app" }
 private var executablePath: String { "Contents/MacOS/" + updateProduct }
 
-private func supportedInstallPath(_ path: String) -> Bool {
-    path == "/Applications/TorliStats.app" || (PrivateUpdateChannel.current != nil && path == "/Applications/" + archiveRoot)
+private func supportedInstallPath(_ path: String, channel: PrivateUpdateChannel? = PrivateUpdateChannel.current) -> Bool {
+    if path == "/Applications/TorliStats.app" { return true }
+    guard let channel else { return false }
+    return path == "/Applications/" + channel.product + ".app"
 }
 
 private let updateHelperArgument = "--torli-private-update-helper"
@@ -162,8 +164,13 @@ final class PreparedAppUpdate {
         try preparation.checkCancellation()
         guard updateExitDescriptor == -1 else { throw updateError("An update is already waiting for the app to quit.") }
         let process = Process()
-        guard let executable = Bundle.main.executableURL else { throw updateError("Cannot find the running app executable.") }
-        process.executableURL = executable
+        // A helper launched from the read-only view keeps the old mount busy
+        // after its parent quits, preventing Gatekeeper from mounting the new app.
+        let target = try installedApp()
+        guard target.path == configuration.target, try bundleVersion(at: target) == configuration.installedVersion else {
+            throw updateError("The installed app changed while preparing the update.")
+        }
+        process.executableURL = target.appendingPathComponent(executablePath)
         process.arguments = [updateHelperArgument]
         let input = Pipe()
         let output = Pipe()
@@ -353,17 +360,88 @@ func bundleVersion(at url: URL, channel: PrivateUpdateChannel? = PrivateUpdateCh
     return version
 }
 
-private func installedApp() throws -> URL {
-    let target = Bundle.main.bundleURL.standardizedFileURL
-    guard supportedInstallPath(target.path), target.resolvingSymlinksInPath().path == target.path,
-          Bundle.main.executableURL?.standardizedFileURL.path == target.appendingPathComponent(executablePath).path else {
-        throw updateError("Only a recognized installation in /Applications can be updated. Development, temporary, renamed and symlinked copies must be updated manually.")
+// A Gatekeeper launch can expose the installation through a read-only nullfs
+// mount. Only the kernel's source path may name the update target. Never infer
+// it from a bundle name, a quarantine attribute or a matching copy on disk.
+struct UpdateTranslocation {
+    let type: String
+    let readOnly: Bool
+    let mount: String
+    let source: String
+
+    static func read(at bundle: URL) -> Self? {
+        var fs = statfs()
+        guard statfs(bundle.path, &fs) == 0 else { return nil }
+        func field<T>(_ value: T) -> String {
+            withUnsafeBytes(of: value) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
+        return Self(type: field(fs.f_fstypename), readOnly: fs.f_flags & UInt32(MNT_RDONLY) != 0,
+                    mount: field(fs.f_mntonname), source: field(fs.f_mntfromname))
     }
-    _ = try bundleVersion(at: target)
+
+    func installation(for bundle: URL, channel: PrivateUpdateChannel? = PrivateUpdateChannel.current) -> URL? {
+        let root = URL(fileURLWithPath: mount)
+        let target = URL(fileURLWithPath: source)
+        guard type == "nullfs", readOnly,
+              root.deletingLastPathComponent().lastPathComponent == "AppTranslocation",
+              UUID(uuidString: root.lastPathComponent) != nil,
+              supportedInstallPath(source, channel: channel),
+              bundle.path == mount + "/d/" + target.lastPathComponent else { return nil }
+        return target
+    }
+}
+
+private func updateExecutable(pid: pid_t) -> URL? {
+    var path = [CChar](repeating: 0, count: 4096)
+    guard updateProcPath(pid, &path, UInt32(path.count)) > 0 else { return nil }
+    return URL(fileURLWithPath: String(cString: path))
+}
+
+private func installedApp() throws -> URL {
+    guard let executable = updateExecutable(pid: getpid()),
+          Bundle.main.executableURL?.standardizedFileURL.path == executable.standardizedFileURL.path,
+          Bundle.main.bundleURL.appendingPathComponent(executablePath).standardizedFileURL.path == executable.standardizedFileURL.path else {
+        throw updateError("Cannot find the running app executable.")
+    }
+    return try updateTarget(for: executable)
+}
+
+// Use proc_pidpath for both the parent and the helper. Foundation can shorten
+// /private/var to /var, whereas statfs reports the full mount path.
+private func updateTarget(for executable: URL) throws -> URL {
+    let invalid = updateError("Only a recognized installation in /Applications can be updated. Development, temporary, renamed and symlinked copies must be updated manually.")
+    let running = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    guard executable.path == running.appendingPathComponent(executablePath).path else { throw invalid }
+    let target = supportedInstallPath(running.path) ? running :
+        UpdateTranslocation.read(at: running)?.installation(for: running)
+    guard let target, target.resolvingSymlinksInPath().path == target.path else { throw invalid }
+    if target.path != running.path {
+        try verifyTranslocatedInstallation(target, running: running)
+    } else {
+        _ = try bundleVersion(at: target)
+    }
     guard FileManager.default.isWritableFile(atPath: "/Applications") else {
         throw updateError("The /Applications folder is not writable. Update the app manually with an authorized account.")
     }
     return target
+}
+
+// nullfs exposes the original inode numbers, even though the device differs.
+// A replacement at the same path must not inherit the previous process's trust.
+func verifyTranslocatedInstallation(_ target: URL, running: URL) throws {
+    let executable = target.appendingPathComponent(executablePath)
+    let runningExecutable = running.appendingPathComponent(executablePath)
+    func sameNode(_ original: URL, _ view: URL, type: mode_t) -> Bool {
+        var a = stat(), b = stat()
+        return lstat(original.path, &a) == 0 && lstat(view.path, &b) == 0 &&
+            a.st_mode & S_IFMT == type && b.st_mode & S_IFMT == type && a.st_ino == b.st_ino
+    }
+    guard executable.resolvingSymlinksInPath().path == executable.path,
+          sameNode(target, running, type: S_IFDIR), sameNode(executable, runningExecutable, type: S_IFREG),
+          try UpdateLaunchIdentity(target: target).matches(bundle: running, processExecutable: runningExecutable) else {
+        throw updateError("The installed app changed while preparing the update.")
+    }
+    try validateBundle(target, version: bundleVersion(at: running))
 }
 
 private func validateBundle(_ url: URL, version: String) throws {
@@ -765,9 +843,8 @@ private func runHelper() throws {
     var info = stat()
     guard lstat(directory.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
           info.st_uid == getuid(), (info.st_mode & 0o777) == 0o700 else { throw updateError("The update staging directory is not private.") }
-    var parentPath = [CChar](repeating: 0, count: 4096)
-    guard updateProcPath(config.parent, &parentPath, UInt32(parentPath.count)) > 0,
-          String(cString: parentPath) == target.appendingPathComponent(executablePath).path,
+    guard let parent = updateExecutable(pid: config.parent),
+          try updateTarget(for: parent).path == target.path,
           try bundleVersion(at: target) == config.installedVersion else { throw updateError("The installed app changed while preparing the update.") }
     if config.brew == nil { try validateBundle(candidate, version: config.version) }
     var preserveDirectory = false
@@ -786,7 +863,7 @@ private func runHelper() throws {
     var occurred = kevent()
     guard kevent(queue, nil, 0, &occurred, 1, nil) == 1 else { throw updateError("Could not confirm the app exited; no update was installed.") }
     do {
-        guard try bundleVersion(at: target) == config.installedVersion else { throw updateError("The installed app changed; no update was installed.") }
+        guard try installedApp().path == target.path, try bundleVersion(at: target) == config.installedVersion else { throw updateError("The installed app changed; no update was installed.") }
         if let brew = config.brew {
             try performHomebrewUpdate(brew, target: target, backup: candidate, version: config.version, installedVersion: config.installedVersion)
         } else {
@@ -975,9 +1052,8 @@ private func openAndConfirm(_ target: URL) throws {
             }
             if app.isFinishedLaunching, let date = app.launchDate, date >= started.addingTimeInterval(-2) {
                 if confirmedPID == nil, let bundle = app.bundleURL {
-                    var path = [CChar](repeating: 0, count: 4096)
-                    if updateProcPath(app.processIdentifier, &path, UInt32(path.count)) > 0,
-                       identity.matches(bundle: bundle, processExecutable: URL(fileURLWithPath: String(cString: path))) {
+                    if let executable = updateExecutable(pid: app.processIdentifier),
+                       identity.matches(bundle: bundle, processExecutable: executable) {
                         confirmedPID = app.processIdentifier
                     }
                 }

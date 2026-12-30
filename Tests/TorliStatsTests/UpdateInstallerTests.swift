@@ -132,6 +132,46 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: replacement.appendingPathComponent("version"), encoding: .utf8), "old")
     }
 
+    func testSuccessiveTranslocationsResolveOnlyToSupportedInstallations() throws {
+        let pro = PrivateUpdateChannel(origin: URL(string: "https://updates.example.test")!,
+                                       product: "TorliStatsPro", credential: { "test" },
+                                       credentialSettings: { AnyView(EmptyView()) })
+        for (name, channel) in [("TorliStats", nil), ("TorliStatsPro", pro), ("TorliStats", pro)] {
+            let source = "/Applications/" + name + ".app"
+            for _ in 0..<2 {
+                let mount = "/private/var/folders/test/T/AppTranslocation/" + UUID().uuidString
+                let running = URL(fileURLWithPath: mount + "/d/" + name + ".app")
+                let view = UpdateTranslocation(type: "nullfs", readOnly: true, mount: mount, source: source)
+                XCTAssertEqual(view.installation(for: running, channel: channel)?.path, source)
+                if name == "TorliStatsPro" {
+                    XCTAssertNil(view.installation(for: running, channel: nil))
+                }
+                XCTAssertNil(view.installation(for: running.appendingPathComponent("Other.app"), channel: channel))
+            }
+        }
+    }
+
+    func testTranslocationRejectsSpoofedPathsAndUnsupportedSources() throws {
+        let mount = "/private/var/folders/test/T/AppTranslocation/" + UUID().uuidString
+        let source = "/Applications/TorliStats.app"
+        func reject(_ type: String, _ readOnly: Bool, _ root: String, _ target: String) {
+            let view = UpdateTranslocation(type: type, readOnly: readOnly, mount: root, source: target)
+            let running = URL(fileURLWithPath: root + "/d/" + URL(fileURLWithPath: target).lastPathComponent)
+            XCTAssertNil(view.installation(for: running))
+        }
+        reject("apfs", true, mount, source)
+        reject("nullfs", false, mount, source)
+        reject("nullfs", true, mount + "-fake", source)
+        reject("nullfs", true, "/tmp/" + UUID().uuidString, source)
+        reject("nullfs", true, mount, "/Users/test/Downloads/TorliStats.app")
+        reject("nullfs", true, mount, "/Applications/TorliStats 2.app")
+        reject("nullfs", true, mount, "/Applications/sub/../TorliStats.app")
+        let fake = directory.appendingPathComponent("AppTranslocation/").appendingPathComponent(UUID().uuidString)
+            .appendingPathComponent("d/TorliStats.app")
+        try FileManager.default.createDirectory(at: fake, withIntermediateDirectories: true)
+        XCTAssertNil(UpdateTranslocation.read(at: fake)?.installation(for: fake))
+    }
+
     func testLaunchIdentityMatchesRelocatedBundlesButRejectsDifferentApps() throws {
         let pro = PrivateUpdateChannel(origin: URL(string: "https://updates.example.test")!,
                                        product: "TorliStatsPro", credential: { "test" },
@@ -152,6 +192,10 @@ final class UpdateInstallerTests: XCTestCase {
             let identity = try UpdateLaunchIdentity(target: installed, channel: channel)
             let executable = relocated.appendingPathComponent("Contents/MacOS/\(product)")
             XCTAssertTrue(identity.matches(bundle: relocated, processExecutable: executable))
+            // Matching bytes are enough for launch confirmation, never for replacing another copy.
+            if channel == nil {
+                XCTAssertThrowsError(try verifyTranslocatedInstallation(installed, running: relocated))
+            }
             XCTAssertFalse(identity.matches(bundle: relocated, processExecutable: installed.appendingPathComponent("Contents/MacOS/\(product)")))
             try fixture(relocated, version: "1.14.6", binary: "new")
             XCTAssertFalse(identity.matches(bundle: relocated, processExecutable: executable))
