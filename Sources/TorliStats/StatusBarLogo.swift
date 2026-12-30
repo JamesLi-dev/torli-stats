@@ -140,8 +140,15 @@ enum StatusBarRunner: String, CaseIterable, Identifiable {
     case rubberDuck
     case classicCat
     case goldenRetriever
+    case catTail
+    case chineseDragon
+    case dots
+    case recordPlayer
     case wallBreaker
     case dojoPanda
+    case flashCat
+    case friedShrimp
+    case goldenCat
 
     var id: String { rawValue }
 
@@ -158,12 +165,19 @@ enum StatusBarRunner: String, CaseIterable, Identifiable {
         case .rubberDuck: return StatsL10n.text("runner.rubber_duck")
         case .classicCat: return StatsL10n.text("runner.classic_cat")
         case .goldenRetriever: return StatsL10n.text("runner.golden_retriever")
+        case .catTail: return StatsL10n.text("runner.cat_tail")
+        case .chineseDragon: return StatsL10n.text("runner.chinese_dragon")
+        case .dots: return StatsL10n.text("runner.dots")
+        case .recordPlayer: return StatsL10n.text("runner.record_player")
         case .wallBreaker: return StatsL10n.text("runner.wall_breaker")
         case .dojoPanda: return StatsL10n.text("runner.dojo_panda")
+        case .flashCat: return StatsL10n.text("runner.flash_cat")
+        case .friedShrimp: return StatsL10n.text("runner.fried_shrimp")
+        case .goldenCat: return StatsL10n.text("runner.golden_cat")
         }
     }
 
-    fileprivate var resourceName: String {
+    var resourceName: String {
         switch self {
         case .runCat: return "runner-runcat"
         case .beagle: return "runner-beagle"
@@ -176,8 +190,15 @@ enum StatusBarRunner: String, CaseIterable, Identifiable {
         case .rubberDuck: return "runner-rubberduck"
         case .classicCat: return "runner-classic-cat"
         case .goldenRetriever: return "runner-golden-retriever"
+        case .catTail: return "runner-cat-tail"
+        case .chineseDragon: return "runner-chinese-dragon"
+        case .dots: return "runner-dots"
+        case .recordPlayer: return "runner-record-player"
         case .wallBreaker: return "runner-wall-breaker"
         case .dojoPanda: return "runner-dojo-panda"
+        case .flashCat: return "runner-flash-cat"
+        case .friedShrimp: return "runner-fried-shrimp"
+        case .goldenCat: return "runner-golden-cat"
         }
     }
 
@@ -194,15 +215,35 @@ enum StatusBarRunner: String, CaseIterable, Identifiable {
         case .rubberDuck: return 6
         case .classicCat: return 5
         case .goldenRetriever: return 8
+        case .catTail: return 8
+        case .chineseDragon: return 12
+        case .dots: return 10
+        case .recordPlayer: return 5
         case .wallBreaker: return 16
         case .dojoPanda: return 12
+        case .flashCat: return 5
+        case .friedShrimp: return 12
+        case .goldenCat: return 10
         }
     }
 
-    fileprivate var usesTemplateRendering: Bool {
+    var usesTemplateRendering: Bool {
         switch self {
-        case .wallBreaker, .dojoPanda: return false
+        case .wallBreaker, .dojoPanda, .flashCat, .friedShrimp, .goldenCat: return false
         default: return true
+        }
+    }
+
+    fileprivate var artworkBounds: NSSize {
+        switch self {
+        case .dots:
+            return NSSize(width: 28, height: 20)
+        case .flashCat, .goldenCat:
+            // The trails take up much of each frame. Size for the cat's body.
+            return NSSize(width: 47, height: 19)
+        default:
+            // Match the widest original runner (Golden Retriever, rounded up).
+            return NSSize(width: 37, height: 20)
         }
     }
 }
@@ -211,7 +252,8 @@ enum StatusBarRunner: String, CaseIterable, Identifiable {
 /// runners cache both menu-bar colors. Color runners retain their artwork.
 /// See THIRD_PARTY_NOTICES.md for Apache-2.0 attribution.
 final class StatusBarLogoAnimator {
-    private static let artworkHeight: CGFloat = 20
+    private static let slotHeight: CGFloat = 20
+
     static func framesPerSecond(cpuUsage: Double, acceleratesWithCPU: Bool, powerSaving: Bool) -> Double {
         if powerSaving { return 6 }
         guard acceleratesWithCPU else { return 8 }
@@ -338,8 +380,12 @@ final class StatusBarLogoAnimator {
     }
 
     private static func makeFrames(for runner: StatusBarRunner) -> [NSImage] {
-        guard let url = Bundle.main.url(forResource: runner.resourceName, withExtension: "png"),
-              let source = NSImage(contentsOf: url),
+        guard let url = Bundle.main.url(forResource: runner.resourceName, withExtension: "png") else { return [] }
+        return makeFrames(for: runner, from: url)
+    }
+
+    static func makeFrames(for runner: StatusBarRunner, from url: URL) -> [NSImage] {
+        guard let source = NSImage(contentsOf: url),
               let data = source.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: data),
               let cgImage = bitmap.cgImage,
@@ -355,8 +401,15 @@ final class StatusBarLogoAnimator {
         )
         let visibleWidth = horizontalBounds.count
         let aspectRatio = CGFloat(visibleWidth) / CGFloat(cgImage.height)
-        let artworkWidth = artworkHeight * aspectRatio
-        let imageSize = NSSize(width: artworkWidth, height: artworkHeight)
+        // Fit the entire cycle once so individual frames never resize or recenter.
+        let bounds = runner.artworkBounds
+        let width = min(bounds.height * aspectRatio, bounds.width)
+        let height = min(bounds.height, bounds.width / aspectRatio)
+        // The four dots occupy separate quarters of the sheet. Close each gap
+        // by 2 pt without scaling the circles or their vertical motion.
+        let dotGapReduction: CGFloat = runner == .dots ? 2 : 0
+        let imageSize = NSSize(width: width - 3 * dotGapReduction, height: slotHeight)
+        let drawingRect = NSRect(x: 0, y: (slotHeight - height) / 2, width: width, height: height)
 
         return (0..<runner.frameCount).compactMap { index in
             let sourceRect = CGRect(
@@ -369,9 +422,18 @@ final class StatusBarLogoAnimator {
 
             let frame = NSImage(size: imageSize)
             frame.lockFocus()
-            NSGraphicsContext.current?.imageInterpolation = .none
-            NSImage(cgImage: cropped, size: NSSize(width: artworkWidth, height: artworkHeight))
-                .draw(in: NSRect(x: 0, y: 0, width: artworkWidth, height: artworkHeight))
+            NSGraphicsContext.current?.imageInterpolation = height < slotHeight ? .high : .none
+            let artwork = NSImage(cgImage: cropped, size: drawingRect.size)
+            if runner == .dots {
+                let column = width / 4
+                for i in 0..<4 {
+                    let source = NSRect(x: CGFloat(i) * column, y: 0, width: column, height: height)
+                    let target = source.offsetBy(dx: -CGFloat(i) * dotGapReduction, dy: drawingRect.minY)
+                    artwork.draw(in: target, from: source, operation: .sourceOver, fraction: 1)
+                }
+            } else {
+                artwork.draw(in: drawingRect)
+            }
             frame.unlockFocus()
             frame.isTemplate = runner.usesTemplateRendering
             return Self.cachedFrame(frame)

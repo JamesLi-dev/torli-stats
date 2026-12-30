@@ -3,6 +3,56 @@ import XCTest
 @testable import TorliStats
 
 final class StatusBarLogoTests: XCTestCase {
+    func testGalleryAnimationsUseOriginalFrameCountsAndColors() throws {
+        let resources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources")
+        let cases: [(StatusBarRunner, Int, Bool)] = [
+            (.catTail, 8, true), (.chineseDragon, 12, true), (.dots, 10, true), (.recordPlayer, 5, true),
+            (.flashCat, 5, false), (.friedShrimp, 12, false), (.goldenCat, 10, false)
+        ]
+        for (runner, count, monochrome) in cases {
+            XCTAssertEqual(runner.usesTemplateRendering, monochrome)
+            let sheet = resources.appendingPathComponent(runner.resourceName + ".png")
+            let frames = StatusBarLogoAnimator.makeFrames(for: runner, from: sheet)
+            XCTAssertEqual(frames.count, count, runner.rawValue)
+            let frame = try XCTUnwrap(frames.first)
+            switch runner {
+            case .dots: XCTAssertEqual(frame.size.width, 22)
+            case .flashCat: XCTAssertEqual(frame.size.width, 84.0 / 36 * 19, accuracy: 0.01)
+            case .goldenCat: XCTAssertEqual(frame.size.width, 89.0 / 36 * 19, accuracy: 0.01)
+            default: XCTAssertLessThanOrEqual(frame.size.width, 37, runner.rawValue)
+            }
+            XCTAssertTrue(frames.allSatisfy { $0.size == frame.size && $0.size.height == 20 })
+
+            for name in [NSAppearance.Name.aqua, .darkAqua] {
+                let appearance = try XCTUnwrap(NSAppearance(named: name))
+                let output = NSImage(size: frame.size)
+                appearance.performAsCurrentDrawingAppearance {
+                    output.lockFocus()
+                    frame.draw(at: .zero, from: .zero, operation: .copy, fraction: 1)
+                    output.unlockFocus()
+                }
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(output.tiffRepresentation)))
+                var foundInk = false
+                var foundColor = false
+                for y in 0..<bitmap.pixelsHigh {
+                    for x in 0..<bitmap.pixelsWide {
+                        guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                              pixel.alphaComponent > 0.5 else { continue }
+                        foundInk = true
+                        if abs(pixel.redComponent - pixel.blueComponent) > 0.15 { foundColor = true }
+                        if monochrome {
+                            XCTAssertEqual(pixel.redComponent, name == .darkAqua ? 1 : 0, accuracy: 0.05)
+                        }
+                    }
+                }
+                XCTAssertTrue(foundInk, runner.rawValue)
+                XCTAssertEqual(foundColor, !monochrome, runner.rawValue)
+            }
+        }
+    }
+
     func testCPUAccelerationReachesTwelveAtFiftyPercent() {
         for (cpu, expected) in [(0.0, 6.0), (10, 6), (15, 6), (17.5, 7), (20, 8), (27.5, 9),
                                 (30, 28.0 / 3), (35, 10), (42.5, 11), (49, 11.8666666667), (50, 12), (100, 12)] {

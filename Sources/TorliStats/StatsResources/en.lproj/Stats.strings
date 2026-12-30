@@ -197,8 +197,15 @@
 "runner.rubber_duck" = "Rubber Duck";
 "runner.classic_cat" = "Classic Cat";
 "runner.golden_retriever" = "Golden Retriever";
+"runner.cat_tail" = "Cat's Tail";
+"runner.chinese_dragon" = "Chinese Dragon";
+"runner.dots" = "Dots";
+"runner.record_player" = "Record Player";
 "runner.wall_breaker" = "Wall Breaker";
 "runner.dojo_panda" = "Dojo Panda";
+"runner.flash_cat" = "Flash Cat";
+"runner.fried_shrimp" = "Fried Shrimp on the Loose";
+"runner.golden_cat" = "Golden Cat";
 
 "update.idle" = "Not checked yet";
 "update.checking" = "Checking for updates…";
@@ -614,6 +621,8 @@
 "settings.status_bar.show_logo" = "Show Logo";
 "settings.status_bar.animate_with_cpu" = "Animate with CPU";
 "settings.status_bar.animation_style" = "Animation Style";
+"settings.status_bar.runner_monochrome" = "Monochrome";
+"settings.status_bar.runner_color" = "Color";
 "settings.status_bar.animation_hint" = "Animation runs at 8 FPS. “Animate with CPU” varies the rate from 6 to 12 FPS, reaching 12 FPS at 50% CPU usage. Power saving limits it to 6 FPS. Reduce Motion shows a static icon.";
 "settings.status_bar.animation_credit" = "Special thanks to RunCat Neo for providing some of the animations · Apache-2.0";
 "settings.status_bar.item_order" = "Menu Bar Item Order";

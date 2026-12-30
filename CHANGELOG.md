@@ -4,6 +4,18 @@ All notable changes to Torli Stats are documented here.
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-30
+
+### English
+
+- Choose from seven new menu bar animations in Settings → Menu Bar. Cat's Tail, Chinese Dragon, Dots, and Record Player adapt to light and dark menu bars. Flash Cat, Fried Shrimp on the Loose, and Golden Cat keep their original colors.
+- The animation picker now groups all 20 styles by Monochrome and Color. Dots uses a compact 22 pt slot, and both new running cats appear larger with their full trails visible.
+
+### 中文
+
+- 「设置 → 菜单栏」新增 7 款动画。猫尾巴、龙、圆点和唱片机随菜单栏明暗切换，红色闪电猫、炸虾大逃亡和黄金猫保留原色。
+- 20 款动画按「黑白」和「彩色」分组。圆点间距收紧，整体宽度为 22 pt。两只新增的彩色跑步猫适当放大，保留完整拖尾。
+
 ## [2.0.4] - 2026-12-30
 
 ### English

@@ -13,7 +13,9 @@ Rust dependencies in `Licenses/Blip-dependencies.txt` under Contents/Resources.
 
 `Resources/runner-*.png` contains the running animations used by the Torli
 Stats status-bar logo: RunCat, Beagle, Chicken, Dinosaur, Fishman, Frog, Horse,
-Rabbit, Rubber Duck, Classic Cat, Golden Retriever, Wall Breaker, and Dojo Panda.
+Rabbit, Rubber Duck, Classic Cat, Golden Retriever, Cat's Tail, Chinese Dragon,
+Dots, Record Player, Wall Breaker, Dojo Panda, Flash Cat, Fried Shrimp on the
+Loose, and Golden Cat.
 
 - Artwork copyright: Copyright 2026 Kyome22 (Takuto Nakamura), IshankChoudhary,
   and 总钻风 (custsly)
@@ -22,13 +24,18 @@ Rabbit, Rubber Duck, Classic Cat, Golden Retriever, Wall Breaker, and Dojo Panda
 - License: Apache License, Version 2.0
 - License text: [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt)
 - RunnerGallery metadata attribution:
-  - Classic Cat and Golden Retriever: Takuto Nakamura (Kyome22)
+  - Classic Cat, Golden Retriever, Cat's Tail, Dots, Record Player, Flash Cat,
+    and Golden Cat: Takuto Nakamura (Kyome22)
+  - Chinese Dragon: Lens Monk (FrankIndie)
+  - Fried Shrimp on the Loose: kuwabaky.com
   - Wall Breaker: 总钻风 (custsly)
   - Dojo Panda: IshankChoudhary
 
-Monochrome sprite sheets are rendered as macOS menu-bar template images; the
-color Wall Breaker and Dojo Panda sheets preserve their original colors. The
-sprite sheets are otherwise unmodified.
+The frames for Cat's Tail, Chinese Dragon, Dots, Record Player, Flash Cat,
+Fried Shrimp on the Loose, and Golden Cat were packed in numerical order
+into horizontal sprite sheets from [RunnerGallery at 3cb9ac4](https://github.com/runcat-dev/RunnerGallery/tree/3cb9ac417f4a89d4e26aac95b39b02074fd44441/runners).
+The original pixel data is unchanged. Monochrome animations use the menu bar's
+foreground color. Color animations retain their original colors.
 
 ## Notes and edge-deck implementation
 

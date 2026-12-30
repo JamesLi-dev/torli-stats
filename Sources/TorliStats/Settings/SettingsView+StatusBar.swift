@@ -131,14 +131,21 @@ extension SettingsView {
                                 .toggleStyle(.switch)
                                 .fixedSize(horizontal: true, vertical: false)
                             SettingsFieldLabel(StatsL10n.text("settings.status_bar.animation_style"), width: 92)
-                            Picker("", selection: $settings.statusBarRunner) {
-                                ForEach(StatusBarRunner.allCases) { runner in
-                                    Text(runner.title).tag(runner)
+                            Picker(StatsL10n.text("settings.status_bar.animation_style"), selection: $settings.statusBarRunner) {
+                                Section(StatsL10n.text("settings.status_bar.runner_monochrome")) {
+                                    ForEach(StatusBarRunner.allCases.filter(\.usesTemplateRendering)) { runner in
+                                        Text(runner.title).tag(runner)
+                                    }
+                                }
+                                Section(StatsL10n.text("settings.status_bar.runner_color")) {
+                                    ForEach(StatusBarRunner.allCases.filter { !$0.usesTemplateRendering }) { runner in
+                                        Text(runner.title).tag(runner)
+                                    }
                                 }
                             }
                             .labelsHidden()
                             .pickerStyle(.menu)
-                            .frame(width: 130)
+                            .frame(minWidth: 130, idealWidth: 210, maxWidth: 210)
                         }
                         .disabled(!settings.showStatusBarLogo)
                         SettingsInlineHint(text: StatsL10n.text("settings.status_bar.animation_hint"), icon: "figure.run")

@@ -197,8 +197,15 @@
 "runner.rubber_duck" = "橡皮鸭";
 "runner.classic_cat" = "经典猫";
 "runner.golden_retriever" = "金毛寻回犬";
+"runner.cat_tail" = "猫尾巴";
+"runner.chinese_dragon" = "龙";
+"runner.dots" = "圆点";
+"runner.record_player" = "唱片机";
 "runner.wall_breaker" = "破墙者";
 "runner.dojo_panda" = "道场熊猫";
+"runner.flash_cat" = "红色闪电猫";
+"runner.fried_shrimp" = "炸虾大逃亡";
+"runner.golden_cat" = "黄金猫";
 
 "update.idle" = "尚未检查更新";
 "update.checking" = "正在检查更新…";
@@ -614,6 +621,8 @@
 "settings.status_bar.show_logo" = "显示 Logo";
 "settings.status_bar.animate_with_cpu" = "随 CPU 加速";
 "settings.status_bar.animation_style" = "动画样式";
+"settings.status_bar.runner_monochrome" = "黑白";
+"settings.status_bar.runner_color" = "彩色";
 "settings.status_bar.animation_hint" = "动画默认以 8 FPS 播放。开启“随 CPU 加速”后，帧率在 6–12 FPS 之间变化，CPU 使用率达到 50% 时为 12 FPS。节能时固定为 6 FPS，系统启用“减少动态效果”时显示静态图标。";
 "settings.status_bar.animation_credit" = "非常感谢 RunCat Neo 提供部分动画 · Apache-2.0";
 "settings.status_bar.item_order" = "菜单栏项目顺序";
