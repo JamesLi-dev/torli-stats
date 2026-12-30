@@ -117,7 +117,11 @@ enum StatusBarStaticLogo: String, CaseIterable, Identifiable {
         context.draw(artwork, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let raster = context.makeImage() else { return nil }
         let size = NSSize(width: CGFloat(width) / 2, height: CGFloat(height) / 2)
-        let image = NSImage(cgImage: raster, size: size)
+        // Keep the 2x pixels even when the cache is first built on a 1x display.
+        let bitmap = NSBitmapImageRep(cgImage: raster)
+        bitmap.size = size
+        let image = NSImage(size: size)
+        image.addRepresentation(bitmap)
         image.isTemplate = true
         image.accessibilityDescription = title
         return image
